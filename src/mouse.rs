@@ -15,6 +15,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::BOOL;
 
+use crate::Stop;
+
 /// One step of a move.
 const STEP: Duration = Duration::from_millis(10);
 
@@ -25,12 +27,15 @@ pub enum Action {
         to: (i16, i16),
         time: Duration,
     },
-    Down,
+    /// And how long to wait for the turn.
+    Down {
+        wait: Duration,
+    },
     Up,
 }
 
 /// Success means that the messages were sent, not that the app has acted on them.
-pub fn run(action: &Action) -> Result<(), String> {
+pub fn run(action: &Action) -> Result<(), Stop> {
     let pointer = of_this_run()?;
     // Places are real pixels, at any scale of the screen.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -38,19 +43,38 @@ pub fn run(action: &Action) -> Result<(), String> {
         Action::Move { to, time } => {
             let to = (to.0.into(), to.1.into());
             on_a_screen(to)?;
-            glide(&pointer, to, time)
+            Ok(glide(&pointer, to, time)?)
         }
-        Action::Down => {
-            let window = target(pointer.at()).ok_or("there is no window under the pointer")?;
+        Action::Down { wait } => {
+            take_turn(&pointer, wait)?;
+            let Some(window) = target(pointer.at()) else {
+                pointer.end_turn();
+                return Err("there is no window under the pointer".into());
+            };
             pointer.hold(LEFT);
-            post(window, WM_LBUTTONDOWN, &pointer)
+            Ok(post(window, WM_LBUTTONDOWN, &pointer)?)
         }
         Action::Up => {
             pointer.hold(0);
             // Let go over nothing, nobody is told.
-            target(pointer.at()).map_or(Ok(()), |window| post(window, WM_LBUTTONUP, &pointer))
+            let told = target(pointer.at()).map_or(Ok(()), |window| post(window, WM_LBUTTONUP, &pointer));
+            pointer.end_turn();
+            Ok(told?)
         }
     }
+}
+
+fn take_turn(pointer: &Pointer, wait: Duration) -> Result<(), Stop> {
+    let end = Instant::now() + wait;
+    pointer.ask_turn();
+    while !pointer.has_turn() {
+        if Instant::now() > end {
+            pointer.end_turn();
+            return Err(Stop::not_counted("another run still has a button down"));
+        }
+        sleep(Duration::from_millis(2));
+    }
+    Ok(())
 }
 
 /// The pointer of the run this process is in. Outside of one there is only the mouse of the user, and their windows.

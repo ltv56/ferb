@@ -38,10 +38,11 @@ ferb mouse up
 
 `use_test_pointer` rewrites four functions of user32 in its own process and in no other. Leave it out of the build you release. Exit code 0 of `ferb mouse` means that a window was sent the news, not that the app acted on it, so a test waits for what the app does.
 
+Windows runs only one drag at a time, so only one run has a button down at any moment. `down` waits for its turn, 30 s at most (`ferb mouse down <ms>` changes that), and then exits with 77. Runs can go on side by side otherwise.
+
 ## What it cannot do yet
 
 - The mouse has its left button only: no wheel, no keys, no title bar, no cursor shape, no "the mouse left".
-- Two runs that drag at the same time get in each other's way.
 - The clipboard is shared with your desktop. A test that copies something replaces what you had copied.
 - `.cmd` and `.bat` files need `cmd /c` in front.
 

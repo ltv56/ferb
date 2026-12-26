@@ -1,6 +1,7 @@
 mod command_line;
 mod mouse;
 mod run;
+mod turn;
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -9,13 +10,14 @@ use mouse::Action;
 use run::End;
 
 const USAGE: &str = "usage: ferb run [--timeout <seconds>] -- <program> [arguments]
-       ferb mouse move <x> <y> [ms] | down | up
+       ferb mouse move <x> <y> [ms] | down [ms] | up
 
 run: runs the program on a desktop that nobody sees, and stops all that it started.
 Its exit code says how the test went: 0 it passed, 77 it could not tell, anything else it failed.
 ferb answers with 0, 77 or 1 for that, and with 2 when the program did not run at all.
 
-mouse: only inside a run. Moves a pointer that only the apps under test see, and its left button.
+mouse: only inside a run. Moves a pointer that only the apps under test see, and its left button. Only one run at a
+time has a button down, so `down` waits up to 30 s for its turn, or the time given, and then exits with 77.
 0 means that the news was sent, if there was a window to send it to, not that the app acted on it.
 Wait for what it does.";
 
@@ -23,6 +25,33 @@ Wait for what it does.";
 const NOT_COUNTED: u32 = 77;
 const TIMEOUT: Duration = Duration::from_secs(60);
 const MOVE_TIME: Duration = Duration::from_millis(100);
+/// How long `down` waits for the other runs that have a button down.
+const TURN_WAIT: Duration = Duration::from_secs(30);
+
+/// Why a command did not do what it was asked, and what to exit with.
+pub struct Stop {
+    code: u8,
+    why: String,
+}
+
+impl Stop {
+    /// It could not tell. The app is not to blame.
+    fn not_counted(why: &str) -> Self {
+        Self {
+            code: 77,
+            why: why.to_owned(),
+        }
+    }
+}
+
+impl<T: Into<String>> From<T> for Stop {
+    fn from(why: T) -> Self {
+        Self {
+            code: 2,
+            why: why.into(),
+        }
+    }
+}
 
 enum Order<'a> {
     Run(Duration, &'a [String]),
@@ -35,9 +64,9 @@ fn main() -> ExitCode {
         Ok(Order::Run(timeout, program)) => test(timeout, program),
         Ok(Order::Mouse(action)) => match mouse::run(&action) {
             Ok(()) => ExitCode::SUCCESS,
-            Err(wrong) => {
-                eprintln!("{wrong}");
-                ExitCode::from(2)
+            Err(stop) => {
+                eprintln!("{}", stop.why);
+                ExitCode::from(stop.code)
             }
         },
         Err(wrong) => {
@@ -94,6 +123,13 @@ fn read_run(mut rest: &[String]) -> Result<Order<'_>, String> {
     }
 }
 
+fn millis(word: &str) -> Result<Duration, String> {
+    let ms: u32 = word
+        .parse()
+        .map_err(|_| format!("{word:?} is no number of milliseconds"))?;
+    Ok(Duration::from_millis(ms.into()))
+}
+
 fn read_mouse(words: &[String]) -> Result<Action, String> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let side = |word: &str| {
@@ -101,18 +137,15 @@ fn read_mouse(words: &[String]) -> Result<Action, String> {
             .map_err(|_| format!("{word:?} is no place on a screen"))
     };
     match words[..] {
-        ["down"] => Ok(Action::Down),
+        ["down"] => Ok(Action::Down { wait: TURN_WAIT }),
+        ["down", ms] => Ok(Action::Down { wait: millis(ms)? }),
         ["up"] => Ok(Action::Up),
         ["move", x, y, ref time @ ..] if time.len() <= 1 => {
-            let time = match time.first() {
-                Some(ms) => {
-                    let ms: u32 = ms
-                        .parse()
-                        .map_err(|_| format!("{ms:?} is no number of milliseconds"))?;
-                    Duration::from_millis(ms.into())
-                }
-                None => MOVE_TIME,
-            };
+            let time = time
+                .first()
+                .map(|ms| millis(ms))
+                .transpose()?
+                .unwrap_or(MOVE_TIME);
             Ok(Action::Move {
                 to: (side(x)?, side(y)?),
                 time,
@@ -151,7 +184,13 @@ mod tests {
         };
         assert_eq!(action("mouse move 5 -6"), moves((5, -6), 100));
         assert_eq!(action("mouse move 5 6 0"), moves((5, 6), 0));
-        assert_eq!(action("mouse down"), Some(Action::Down));
+        let down = |ms| {
+            Some(Action::Down {
+                wait: Duration::from_millis(ms),
+            })
+        };
+        assert_eq!(action("mouse down"), down(30_000));
+        assert_eq!(action("mouse down 200"), down(200));
         assert_eq!(action("mouse up"), Some(Action::Up));
     }
 
@@ -176,7 +215,8 @@ mod tests {
             "run --timeout -1 -- app",
             "mouse",
             "mouse click",
-            "mouse down 1",
+            "mouse down 1 2",
+            "mouse down now",
             "mouse move 1",
             "mouse move a 1",
             "mouse move 1 40000",

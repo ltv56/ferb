@@ -16,6 +16,8 @@ use windows::core::{Error, HSTRING, Result};
 
 /// Holds the name of the page, in every process of a run.
 pub const VARIABLE: &str = "FERB_POINTER";
+/// The name of what a run holds while its button is down. Windows can run only one drag at a time.
+pub const TURN: &str = "ferb-turn";
 /// The left button. Windows says the same in `MK_LBUTTON`.
 pub const LEFT: u32 = 1;
 
@@ -24,6 +26,8 @@ struct State {
     /// x in the low half, y in the high half. One value, so that nobody reads half of a move.
     at: AtomicU64,
     held: AtomicU32,
+    /// 0: the turn is not wanted. 1: `ferb mouse down` asks for it. 2: the run holds it.
+    turn: AtomicU32,
 }
 
 /// Where the pointer of a run is, and which of its buttons are down.
@@ -46,6 +50,7 @@ impl Pointer {
         let pointer = Self::view(mapping)?;
         pointer.put((0, 0));
         pointer.hold(0);
+        pointer.end_turn();
         Ok(pointer)
     }
 
@@ -85,6 +90,27 @@ impl Pointer {
 
     pub fn hold(&self, buttons: u32) {
         self.state().held.store(buttons, SeqCst);
+    }
+
+    /// See [`TURN`].
+    pub fn ask_turn(&self) {
+        let _ = self.state().turn.compare_exchange(0, 1, SeqCst, SeqCst);
+    }
+
+    pub fn turn_wanted(&self) -> bool {
+        self.state().turn.load(SeqCst) != 0
+    }
+
+    pub fn grant_turn(&self) {
+        let _ = self.state().turn.compare_exchange(1, 2, SeqCst, SeqCst);
+    }
+
+    pub fn has_turn(&self) -> bool {
+        self.state().turn.load(SeqCst) == 2
+    }
+
+    pub fn end_turn(&self) {
+        self.state().turn.store(0, SeqCst);
     }
 }
 

@@ -83,6 +83,11 @@ fn drive(commands: &[String]) {
     let mut said = start(&[]);
     println!("{}\n{}", said.next().unwrap(), said.next().unwrap());
     for command in commands {
+        // Stays as it is, so that a test can kill the run in the middle of a press.
+        if command == "sleep" {
+            sleep(Duration::from_secs(60));
+            continue;
+        }
         let words: Vec<&str> = command.split(' ').collect();
         mouse(&words);
         let felt = match words[..] {

@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ferb::pointer::{self, Pointer};
@@ -20,7 +21,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{Error, HSTRING, PCWSTR, PWSTR, Result};
 
-use crate::command_line;
+use crate::{command_line, turn};
 
 pub enum End {
     Exit(u32),
@@ -46,9 +47,10 @@ pub fn run(program: &[String], timeout: Duration) -> Result<End> {
 }
 
 /// The apps on that desktop have no mouse. This pointer is theirs, and `ferb mouse` moves it.
-fn give_a_pointer(desktop: &Desktop) -> Result<Pointer> {
+fn give_a_pointer(desktop: &Desktop) -> Result<Arc<Pointer>> {
     let name = desktop.name.to_string_lossy();
-    let pointer = Pointer::create(&name)?;
+    let pointer = Arc::new(Pointer::create(&name)?);
+    turn::keep(pointer.clone())?;
     let tool = std::env::current_exe()?;
     // The program inherits these.
     // SAFETY: on Windows a variable may be changed with any number of threads.
