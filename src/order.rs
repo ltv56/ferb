@@ -19,6 +19,8 @@ pub enum Order<'a> {
     Wait(Until, Duration),
     /// A window, the program it should be of, and where its sources are.
     Check(&'a str, &'a str, Option<&'a str>),
+    /// A file, and where to drop it.
+    Drop(&'a str, (i16, i16)),
 }
 
 pub fn read(args: &[String]) -> Result<Order<'_>, String> {
@@ -35,6 +37,10 @@ pub fn read(args: &[String]) -> Result<Order<'_>, String> {
             [window, exe] => Ok(Order::Check(window, exe, None)),
             [window, exe, sources] => Ok(Order::Check(window, exe, Some(sources))),
             _ => Err("check takes a window, a program and maybe a source folder".to_owned()),
+        },
+        "drop" => match rest {
+            [file, x, y] => Ok(Order::Drop(file, (side(x)?, side(y)?))),
+            _ => Err("drop takes a file, x and y".to_owned()),
         },
         _ => Err(format!("there is no command {command:?}")),
     }
@@ -98,12 +104,14 @@ fn millis(word: &str) -> Result<Duration, String> {
     Ok(Duration::from_millis(ms.into()))
 }
 
+/// One side of a place on the screen.
+fn side(word: &str) -> Result<i16, String> {
+    word.parse()
+        .map_err(|_| format!("{word:?} is no place on a screen"))
+}
+
 fn read_mouse(words: &[String]) -> Result<Action, String> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    let side = |word: &str| {
-        word.parse::<i16>()
-            .map_err(|_| format!("{word:?} is no place on a screen"))
-    };
     match words[..] {
         ["down"] => Ok(Action::Down { wait: TURN_WAIT }),
         ["down", ms] => Ok(Action::Down { wait: millis(ms)? }),
@@ -197,6 +205,8 @@ mod tests {
             "wait line file",
             "check window",
             "check a b c d",
+            "drop file 1",
+            "drop file 1 a",
             "mouse move 1",
             "mouse move a 1",
             "mouse move 1 40000",

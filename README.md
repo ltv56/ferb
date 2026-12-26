@@ -51,9 +51,10 @@ ferb shot "My app" app.png             # a picture of that window alone
 
 `wait` gives up after 10 s, or the time given in milliseconds, and exits with 1, saying what it saw last. A window is named by its title or its class, and places in it are counted from its top left corner. Only `wait line` works outside a run.
 
-## The right build
+## Files from outside, and the right build
 
 ```powershell
+ferb drop C:\tmp\photo.jpg 500 300           # drags that file into the app at that place; 1 if it is not taken
 ferb check "My app" target\debug\app.exe .    # 77 unless that window is that program, newer than every file here
 ```
 

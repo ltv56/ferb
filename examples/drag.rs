@@ -25,6 +25,7 @@ fn main() {
             window(true);
         }
         ["target"] => window(false),
+        ["catch", ref command @ ..] => catch(command),
         _ => exit(9),
     }
 }
@@ -58,6 +59,24 @@ fn drive(file: &str) {
     mouse(&["up"]);
     hear(&mut target);
     hear(&mut source);
+}
+
+/// Starts the target alone, runs this command of the tool, and says what landed.
+#[expect(clippy::zombie_processes, reason = "the run stops it")]
+fn catch(command: &[&str]) {
+    let mut app = Command::new(std::env::current_exe().unwrap());
+    let app = app.arg("target").stdout(Stdio::piped()).spawn().unwrap();
+    let mut said = BufReader::new(app.stdout.unwrap()).lines();
+    println!("{}", said.next().unwrap().unwrap());
+    let tool = std::env::var("FERB").unwrap();
+    let status = Command::new(tool).args(command).status().unwrap();
+    if !status.success() {
+        exit(status.code().unwrap());
+    }
+    let landed = said
+        .map_while(std::result::Result::ok)
+        .find(|line| line.contains("got"));
+    println!("{}", landed.unwrap());
 }
 
 #[implement(IDropSource)]

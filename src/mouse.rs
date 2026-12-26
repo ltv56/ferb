@@ -59,7 +59,7 @@ pub fn run(action: &Action) -> Result<(), Stop> {
     }
 }
 
-fn take_turn(pointer: &Pointer, wait: Duration) -> Result<(), Stop> {
+pub fn take_turn(pointer: &Pointer, wait: Duration) -> Result<(), Stop> {
     let end = Instant::now() + wait;
     pointer.ask_turn();
     while !pointer.has_turn() {
@@ -73,7 +73,7 @@ fn take_turn(pointer: &Pointer, wait: Duration) -> Result<(), Stop> {
 }
 
 /// A hand could not put the pointer anywhere else, and Windows garbles such a place for an app that it scales.
-fn on_a_screen((x, y): (i32, i32)) -> Result<(), String> {
+pub fn on_a_screen((x, y): (i32, i32)) -> Result<(), String> {
     let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) };
     if monitor.is_invalid() {
         return Err(format!("{x} {y} is on no screen"));
@@ -82,7 +82,7 @@ fn on_a_screen((x, y): (i32, i32)) -> Result<(), String> {
 }
 
 /// Moves in small steps, so that the app sees the pointer on its way, as it would with a hand on the mouse.
-fn glide(pointer: &Pointer, to: (i32, i32), time: Duration) -> Result<(), String> {
+pub fn glide(pointer: &Pointer, to: (i32, i32), time: Duration) -> Result<(), String> {
     let from = pointer.at();
     let steps = u32::try_from(time.as_millis() / STEP.as_millis())
         .unwrap_or(u32::MAX)
@@ -128,7 +128,7 @@ fn captured() -> Option<HWND> {
     (!found.is_invalid()).then_some(found)
 }
 
-fn post(window: HWND, message: u32, pointer: &Pointer) -> Result<(), String> {
+pub fn post(window: HWND, message: u32, pointer: &Pointer) -> Result<(), String> {
     let (x, y) = pointer.at();
     let mut at = POINT { x, y };
     let _ = unsafe { ScreenToClient(window, &mut at) };
