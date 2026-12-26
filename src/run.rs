@@ -1,0 +1,138 @@
+use std::ffi::c_void;
+use std::os::windows::io::{FromRawHandle, OwnedHandle};
+use std::time::Duration;
+
+use windows::Win32::Foundation::{
+    GENERIC_ALL, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_FAILED, WAIT_TIMEOUT,
+};
+use windows::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+use windows::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+};
+use windows::Win32::System::StationsAndDesktops::{
+    CloseDesktop, CreateDesktopW, DESKTOP_CONTROL_FLAGS, HDESK,
+};
+use windows::Win32::System::Threading::{
+    CREATE_SUSPENDED, CreateProcessW, GetExitCodeProcess, PROCESS_INFORMATION, ResumeThread,
+    STARTF_USESTDHANDLES, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+};
+use windows::core::{Error, HSTRING, PCWSTR, PWSTR, Result};
+
+use crate::command_line;
+
+pub enum End {
+    Exit(u32),
+    /// It was stopped, as its time was up.
+    Late,
+}
+
+/// Runs a program where nobody sees it, and stops all that it started.
+pub fn run(program: &[String], timeout: Duration) -> Result<End> {
+    let desktop = Desktop::new()?;
+    let job = Job::new()?;
+    let process = job.start(program, &desktop)?;
+    let time = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
+    match unsafe { WaitForSingleObject(process.0, time) } {
+        WAIT_TIMEOUT => return Ok(End::Late),
+        WAIT_FAILED => return Err(Error::from_thread()),
+        _ => {}
+    }
+    let mut code = 0;
+    unsafe { GetExitCodeProcess(process.0, &mut code) }?;
+    Ok(End::Exit(code))
+}
+
+/// Windows shows only one desktop at a time, and this is never that one. A window on it cannot come to the front of
+/// the user's, and does not get their keys.
+struct Desktop {
+    handle: HDESK,
+    name: HSTRING,
+}
+
+impl Desktop {
+    fn new() -> Result<Self> {
+        let name = HSTRING::from(format!("ferb-{}", std::process::id()));
+        let flags = DESKTOP_CONTROL_FLAGS(0);
+        let handle = unsafe { CreateDesktopW(&name, PCWSTR::null(), None, flags, GENERIC_ALL.0, None) }?;
+        Ok(Self { handle, name })
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseDesktop(self.handle) };
+    }
+}
+
+/// All that a test starts. Windows ends it with the last handle to it, also when this program is killed.
+struct Job(
+    HANDLE,
+    #[expect(dead_code, reason = "closes the handle")] OwnedHandle,
+);
+
+/// A process, and what closes its handle.
+struct Process(
+    HANDLE,
+    #[expect(dead_code, reason = "closes the handle")] OwnedHandle,
+);
+
+impl Job {
+    fn new() -> Result<Self> {
+        let job = unsafe { CreateJobObjectW(None, PCWSTR::null()) }?;
+        let job = Self(job, own(job));
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let size = size_of_val(&limits) as u32;
+        let limits = (&raw const limits).cast::<c_void>();
+        unsafe { SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, limits, size) }?;
+        Ok(job)
+    }
+
+    fn start(&self, program: &[String], desktop: &Desktop) -> Result<Process> {
+        let mut line: Vec<u16> = command_line::join(program).encode_utf16().chain([0]).collect();
+        let [input, output, error] = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|which| {
+            let handle = unsafe { GetStdHandle(which) }.unwrap_or_default();
+            let _ = unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT) };
+            handle
+        });
+        let startup = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            lpDesktop: PWSTR(desktop.name.as_ptr().cast_mut()),
+            dwFlags: STARTF_USESTDHANDLES,
+            hStdInput: input,
+            hStdOutput: output,
+            hStdError: error,
+            ..Default::default()
+        };
+        let mut made = PROCESS_INFORMATION::default();
+        unsafe {
+            CreateProcessW(
+                PCWSTR::null(),
+                Some(PWSTR(line.as_mut_ptr())),
+                None,
+                None,
+                true,
+                // It must not start anything before it belongs to the job.
+                CREATE_SUSPENDED,
+                None,
+                PCWSTR::null(),
+                &startup,
+                &mut made,
+            )
+        }?;
+        let process = Process(made.hProcess, own(made.hProcess));
+        let thread = own(made.hThread);
+        if let Err(error) = unsafe { AssignProcessToJobObject(self.0, process.0) } {
+            let _ = unsafe { TerminateProcess(process.0, 1) };
+            return Err(error);
+        }
+        unsafe { ResumeThread(made.hThread) };
+        drop(thread);
+        Ok(process)
+    }
+}
+
+fn own(handle: HANDLE) -> OwnedHandle {
+    unsafe { OwnedHandle::from_raw_handle(handle.0) }
+}
