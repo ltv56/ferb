@@ -62,6 +62,16 @@ $env:WEBVIEW2_USER_DATA_FOLDER = "$env:TEMP\my-app-test"
 
 That covers the web side only. What the app itself saves elsewhere is for the app to move. The Edge browser, unlike WebView2, draws nothing on a hidden desktop unless started with `--disable-backgrounding-occluded-windows`, and needs `--user-data-dir` for the same reason as above. Chrome and Electron have not been tried. For more than these commands can do, both speak the browser debugging protocol: `--remote-debugging-port`, only while testing.
 
+## For an agent (MCP)
+
+`ferb mcp` gives an agent the same things as tools: start and stop a program, list windows, screenshot, find, click, hover, drag, scroll, type and key. Add it to Claude Code with:
+
+```powershell
+claude mcp add ferb -- ferb mcp
+```
+
+The server makes a run of its own, so what the agent starts is hidden from you, and stops when the client closes the server or dies. It is not a service: it lasts as long as the client keeps it. An agent with these tools can start any program, as one with a shell can. Claude Code 2.1 connects to it and lists the tools; no other client has been tried, and it speaks the protocol versions up to 2025-11-25 (a newer client falls back to these).
+
 ## What changed on screen
 
 ```powershell
@@ -203,6 +213,8 @@ ferb check "My app" target\debug\app.exe .    # 77 unless that window is that pr
 
 - The mouse has its left button and its wheel only: no right button, no title bar, no cursor shape, no "the mouse left".
 - An app that does not call `use_test_pointer` and registers a hotkey takes it from your desktop too, for as long as it runs.
+- A web page cannot be dragged in or out of (WebView2 and Edge): the browser starts the drag in a process of its own, which does not see the test's mouse, and ends it at once. A file dragged onto an app from Explorer is what `ferb drop` does. Explorer itself is never started by a test: it would open on your desktop.
+- A program that hands its work to a copy that is already running opens on your screen: `explorer.exe`, or a browser started without a profile of its own.
 - The clipboard is shared with your desktop: a test that copies replaces what you had copied. A window station of its own would separate it, but Windows draws no window there.
 - `.cmd` and `.bat` files need `cmd /c` in front.
 

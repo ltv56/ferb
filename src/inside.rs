@@ -2,14 +2,16 @@
 //! the user, and nothing may be done to them.
 
 use ferb::pointer::{Pointer, VARIABLE};
-use windows::Win32::Foundation::{HANDLE, HWND};
+use windows::Win32::Foundation::{HANDLE, HWND, RECT};
 use windows::Win32::System::StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_NAME};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, IsWindowVisible};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetClassNameW, GetWindowRect, GetWindowTextW, IsWindowVisible,
+};
 use windows::core::{HSTRING, PCWSTR};
 
-use crate::Stop;
+use crate::{Stop, report};
 
 /// The pointer of the run this process is in. From here on places are real pixels, at any scale of the screen.
 pub fn run_pointer() -> Result<Pointer, Stop> {
@@ -51,4 +53,32 @@ pub fn window(name: &str) -> Option<HWND> {
     };
     shown(unsafe { FindWindowW(PCWSTR::null(), &name) })
         .or_else(|| shown(unsafe { FindWindowW(&name, PCWSTR::null()) }))
+}
+
+/// Prints a line for each window that is shown on this desktop: title, class, left, top, width, height.
+pub fn list_windows() -> Result<(), Stop> {
+    run_pointer()?;
+    for window in report::shown() {
+        let (mut title, mut class) = ([0u16; 512], [0u16; 256]);
+        let mut place = RECT::default();
+        unsafe {
+            // Gone since it was listed.
+            if GetWindowRect(window, &mut place).is_err() {
+                continue;
+            }
+        }
+        // Asks Windows, not the app, so that one which hangs does not hang this.
+        let length = unsafe { GetWindowTextW(window, &mut title) }.max(0) as usize;
+        let kind = unsafe { GetClassNameW(window, &mut class) }.max(0) as usize;
+        println!(
+            "{} {} {} {} {} {}",
+            report::quoted(&String::from_utf16_lossy(&title[..length])),
+            String::from_utf16_lossy(&class[..kind]),
+            place.left,
+            place.top,
+            place.right - place.left,
+            place.bottom - place.top,
+        );
+    }
+    Ok(())
 }

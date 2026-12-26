@@ -180,7 +180,7 @@ fn copy(mut from: PipeReader, to: &mut impl Write, log: &Mutex<File>) {
     }
 }
 
-fn shown() -> Vec<HWND> {
+pub fn shown() -> Vec<HWND> {
     unsafe extern "system" fn look(window: HWND, found: LPARAM) -> BOOL {
         let mut place = RECT::default();
         let sized = unsafe { GetWindowRect(window, &mut place) }.is_ok()

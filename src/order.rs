@@ -2,6 +2,7 @@
 use std::time::Duration;
 
 use crate::keys::{self, Combo};
+use crate::mcp;
 use crate::queue::Needs;
 
 use crate::mouse::Action;
@@ -65,6 +66,9 @@ pub enum Order<'a> {
     Key(&'a str, Combo),
     /// Window, name, and how long to wait for it.
     Find(&'a str, &'a str, Duration),
+    Windows,
+    /// Whether it is in the run that it made for itself.
+    Mcp(bool),
 }
 
 pub fn read(args: &[String]) -> Result<Order<'_>, String> {
@@ -90,6 +94,12 @@ pub fn read(args: &[String]) -> Result<Order<'_>, String> {
         "type" => match rest {
             [window, text] => Ok(Order::Type(window, text)),
             _ => Err("type takes a window and a text".to_owned()),
+        },
+        "windows" if rest.is_empty() => Ok(Order::Windows),
+        "mcp" => match rest {
+            [] => Ok(Order::Mcp(false)),
+            [inside] if inside == mcp::INSIDE => Ok(Order::Mcp(true)),
+            _ => Err("mcp takes nothing".to_owned()),
         },
         "find" => match rest {
             [window, name] => Ok(Order::Find(window, name, EVENT_WAIT)),

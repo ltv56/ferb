@@ -1,4 +1,5 @@
 use std::ffi::c_void;
+use std::fs::File;
 use std::io::PipeWriter;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, CreateDesktopW, DESKTOP_CONTROL_FLAGS, HDESK,
 };
 use windows::Win32::System::Threading::{
-    CREATE_SUSPENDED, CreateProcessW, GetExitCodeProcess, PROCESS_INFORMATION, ResumeThread,
+    CREATE_SUSPENDED, CreateProcessW, GetExitCodeProcess, GetProcessId, PROCESS_INFORMATION, ResumeThread,
     STARTF_USESTDHANDLES, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
 };
 use windows::core::{Error, HSTRING, PCWSTR, PWSTR, Result};
@@ -51,7 +52,11 @@ pub fn run(program: &[String], timeout: Duration, streams: Option<[PipeWriter; 2
     let desktop = Desktop::new()?;
     let pointer = give_a_pointer(&desktop)?;
     let job = Job::new()?;
-    let process = job.start(program, Some(&desktop), streams)?;
+    let mut given = standard();
+    if let Some([out, err]) = &streams {
+        (given[1], given[2]) = (HANDLE(out.as_raw_handle()), HANDLE(err.as_raw_handle()));
+    }
+    let process = job.start(program, Some(&desktop), given)?;
     let time = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
     let end = match unsafe { WaitForSingleObject(process.0, time) } {
         WAIT_TIMEOUT => End::Late,
@@ -118,7 +123,7 @@ pub struct Done {
 /// Runs a command where we are, and stops all that it started when it ends.
 pub fn beside(program: &[String], timeout: Duration) -> Result<Done> {
     let job = Job::new()?;
-    let process = job.start(program, None, None)?;
+    let process = job.start(program, None, standard())?;
     let time = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
     let code = match unsafe { WaitForSingleObject(process.0, time) } {
         WAIT_TIMEOUT => None,
@@ -133,6 +138,27 @@ pub fn beside(program: &[String], timeout: Duration) -> Result<Done> {
         code,
         peak: job.peak()?,
     })
+}
+
+fn standard() -> [HANDLE; 3] {
+    [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+        .map(|which| unsafe { GetStdHandle(which) }.unwrap_or_default())
+}
+
+/// A program that goes on beside us until this is dropped, with all that it started.
+pub struct Running {
+    pub id: u32,
+    _job: Job,
+}
+
+/// Starts a program where we are, with no input, writing what it says into the file.
+pub fn start_beside(program: &[String], says: &File) -> Result<Running> {
+    let job = Job::new()?;
+    let nothing = File::open("NUL")?;
+    let says = HANDLE(says.as_raw_handle());
+    let process = job.start(program, None, [HANDLE(nothing.as_raw_handle()), says, says])?;
+    let id = unsafe { GetProcessId(process.0) };
+    Ok(Running { id, _job: job })
 }
 
 /// All that a test starts. Windows ends it with the last handle to it, also when this program is killed.
@@ -169,18 +195,10 @@ impl Job {
         Ok(used.PeakJobMemoryUsed as u64)
     }
 
-    fn start(
-        &self,
-        program: &[String],
-        desktop: Option<&Desktop>,
-        streams: Option<[PipeWriter; 2]>,
-    ) -> Result<Process> {
+    /// The three are the input, the output and the errors of what is started.
+    fn start(&self, program: &[String], desktop: Option<&Desktop>, streams: [HANDLE; 3]) -> Result<Process> {
         let mut line: Vec<u16> = command_line::join(program).encode_utf16().chain([0]).collect();
-        let [input, mut output, mut error] = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
-            .map(|which| unsafe { GetStdHandle(which) }.unwrap_or_default());
-        if let Some([out, err]) = &streams {
-            (output, error) = (HANDLE(out.as_raw_handle()), HANDLE(err.as_raw_handle()));
-        }
+        let [input, output, error] = streams;
         for handle in [input, output, error] {
             let _ = unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT) };
         }

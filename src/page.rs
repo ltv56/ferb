@@ -118,7 +118,7 @@ fn text(raw: &str) -> String {
     safe
 }
 
-fn base64(bytes: &[u8]) -> Option<String> {
+pub fn base64(bytes: &[u8]) -> Option<String> {
     let flags = CRYPT_STRING(CRYPT_STRING_BASE64.0 | CRYPT_STRING_NOCRLF);
     let mut length = 0;
     if !unsafe { CryptBinaryToStringA(bytes, flags, None, &mut length) }.as_bool() {

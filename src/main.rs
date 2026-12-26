@@ -8,6 +8,7 @@ mod find;
 mod inside;
 mod keys;
 mod machine;
+mod mcp;
 mod measure;
 mod mouse;
 mod order;
@@ -34,6 +35,7 @@ const USAGE: &str = "usage: ferb run [--timeout <seconds>] [--report <folder>] [
        ferb mouse wheel <notches> [across]
        ferb type <window> <text>
        ferb find <window> <name> [ms]
+       ferb windows
        ferb key <window> <key such as enter or ctrl+s>
        ferb shot <window> <file.png>
        ferb wait window <window> [ms]
@@ -42,6 +44,7 @@ const USAGE: &str = "usage: ferb run [--timeout <seconds>] [--report <folder>] [
        ferb check <window> <exe> [source folder]
        ferb drop <file> <x> <y>
        ferb doctor
+       ferb mcp
        ferb measure <window> [--for <seconds>] [--save <file>]
        ferb leak <window> <times> [--within <KB>] -- <command> [arguments]
        ferb compare <old samples> <new samples>
@@ -80,6 +83,8 @@ page: puts the reports of these folders on one page, what failed first.
 type, key, mouse wheel: inside a run, posted to the app as the keyboard and the wheel would post them. Keys go to
 what has the focus in the window. Success means that they were sent.
 find: inside a run, prints x and y of the middle of what has this name in the window, to give to mouse move.
+windows: inside a run, one line for each window shown: title, class, left, top, width, height.
+mcp: gives an agent these as tools over the Model Context Protocol, in a run that lasts while the client is there.
 who: says which programs listen on a port, or have a file open or run it. It stops none of them.
 build: runs one heavy command at a time on this PC, when 3 GB of memory and 5 GB of disk are free for it, or those
 given. It waits up to an hour, then exits with 77. It sets CARGO_BUILD_JOBS by the memory there is, unless you have,
@@ -124,6 +129,9 @@ fn main() -> ExitCode {
     let done = match order::read(&args) {
         Ok(Order::Run(options, program)) => return test(&options, program),
         Ok(Order::Build(needs, program)) => return build(&needs, program),
+        // Its stdout is for the client alone.
+        Ok(Order::Mcp(false)) => return mcp::outside(),
+        Ok(Order::Mcp(true)) => return mcp::serve(),
         Ok(Order::Mouse(action)) => mouse::run(&action),
         Ok(Order::Shot(window, file)) => shot::run(window, file),
         Ok(Order::Wait(until, time)) => wait::run(&until, time),
@@ -140,6 +148,7 @@ fn main() -> ExitCode {
         Ok(Order::Type(window, text)) => keys::type_text(window, text),
         Ok(Order::Key(window, combo)) => keys::press(window, &combo),
         Ok(Order::Find(window, name, time)) => find::run(window, name, time),
+        Ok(Order::Windows) => inside::list_windows(),
         Ok(Order::Doctor) => {
             doctor::run();
             Ok(())
