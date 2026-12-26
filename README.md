@@ -73,6 +73,12 @@ ferb who D:\app\target\debug\app.exe   # which programs run it or have it open
 
 It names each program by its process number and file, and stops none of them. If a file is open but Windows does not say by what, the answer is 77, not "nobody". Only TCP ports that something listens on are looked at.
 
+## Scales, themes and how things look
+
+`ferb shot` takes a window at the scale of the monitor it is on. To see it at 125% or 200%, the app has to open on a monitor of that scale (`ferb doctor` lists them): `ferb` does not change the scale of a monitor, nor the light or dark theme, as those are your settings. Use the app's own switch where it has one.
+
+Nothing looks for clipped text, overlaps or poor contrast: from outside an app it cannot be told which pixels are meant to be text. Someone, or a model that reads pictures, has to look at the shots; `ferb diff` keeps that short.
+
 ## One page to look through
 
 ```powershell
