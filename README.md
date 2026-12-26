@@ -71,7 +71,7 @@ ferb check "My app" target\debug\app.exe .    # 77 unless that window is that pr
 ## What it cannot do yet
 
 - The mouse has its left button only: no wheel, no keys, no title bar, no cursor shape, no "the mouse left".
-- The clipboard is shared with your desktop. A test that copies something replaces what you had copied.
+- The clipboard is shared with your desktop: a test that copies replaces what you had copied. A window station of its own would separate it, but Windows draws no window there.
 - `.cmd` and `.bat` files need `cmd /c` in front.
 
 It needs no administrator rights, installs nothing and does not touch other processes.
