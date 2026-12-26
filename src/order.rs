@@ -56,6 +56,8 @@ pub enum Order<'a> {
     Compare(&'a str, &'a str),
     /// The picture before, the one after, and where to put the part that changed.
     Diff(&'a str, &'a str, Option<&'a str>),
+    /// Folders of reports, and the page to write.
+    Page(&'a [String], &'a str),
 }
 
 pub fn read(args: &[String]) -> Result<Order<'_>, String> {
@@ -78,6 +80,12 @@ pub fn read(args: &[String]) -> Result<Order<'_>, String> {
         "who" if !rest.is_empty() => Ok(Order::Who(rest)),
         "measure" => read_measure(rest),
         "leak" => read_leak(rest),
+        "page" => match rest {
+            [folders @ .., flag, file] if flag == "--save" && !folders.is_empty() => {
+                Ok(Order::Page(folders, file))
+            }
+            _ => Err("page takes folders of reports, and after --save the file to write".to_owned()),
+        },
         "diff" => match rest {
             [before, after] => Ok(Order::Diff(before, after, None)),
             [before, after, flag, file] if flag == "--save" => Ok(Order::Diff(before, after, Some(file))),
@@ -382,6 +390,8 @@ mod tests {
             "leak x 8 --within some -- cmd",
             "compare a",
             "diff a",
+            "page a",
+            "page --save x.html",
             "diff a b --save",
             "run --repeat 0 -- x",
             "run --repeat many -- x",

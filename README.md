@@ -73,6 +73,16 @@ ferb who D:\app\target\debug\app.exe   # which programs run it or have it open
 
 It names each program by its process number and file, and stops none of them. If a file is open but Windows does not say by what, the answer is 77, not "nobody". Only TCP ports that something listens on are looked at.
 
+## One page to look through
+
+```powershell
+ferb run --report reports\drag -- python drag.py
+ferb run --report reports\fan  -- python fan.py
+ferb page reports\drag reports\fan --save report.html
+```
+
+The page needs nothing else and can be sent as it is. What failed comes first, then what could not be told, each with its pictures, the steps with their times, and the last lines of output. It shows how long ago each test ran and at which commit. A folder without a report stops it: nothing is left off in silence.
+
 ## Tests that cannot be trusted
 
 ```powershell

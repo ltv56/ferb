@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
 use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, FILETIME, HANDLE, HWND};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -293,27 +294,22 @@ struct Sample {
     screen: Option<String>,
 }
 
-/// Reads a flat JSON object of numbers and plain words, as `ferb measure` writes them, or an app its own.
+/// Reads one JSON object of numbers and words, as `ferb measure` writes them, or an app its own.
 fn sample(line: &str) -> Option<Sample> {
-    let fields = line.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let Value::Object(fields) = serde_json::from_str(line).ok()? else {
+        return None;
+    };
     let mut sample = Sample {
         numbers: Vec::new(),
         screen: None,
     };
-    for field in fields.split(',') {
-        let (name, value) = field.split_once(':')?;
-        let name = name.trim().strip_prefix('"')?.strip_suffix('"')?;
-        let value = value.trim();
-        if let Some(word) = value.strip_prefix('"') {
-            let word = word.strip_suffix('"')?;
-            if name == SCREEN {
-                sample.screen = Some(word.to_owned());
-            }
-        } else {
-            let number: f64 = value.parse().ok().filter(|number: &f64| number.is_finite())?;
-            if name != SECONDS {
-                sample.numbers.push((name.to_owned(), number));
-            }
+    for (name, value) in fields {
+        match value {
+            Value::String(word) if name == SCREEN => sample.screen = Some(word),
+            Value::String(_) => {}
+            Value::Number(number) if name != SECONDS => sample.numbers.push((name, number.as_f64()?)),
+            Value::Number(_) => {}
+            _ => return None,
         }
     }
     Some(sample)

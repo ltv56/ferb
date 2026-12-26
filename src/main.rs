@@ -9,6 +9,7 @@ mod machine;
 mod measure;
 mod mouse;
 mod order;
+mod page;
 mod queue;
 mod repeat;
 mod report;
@@ -39,6 +40,7 @@ const USAGE: &str = "usage: ferb run [--timeout <seconds>] [--report <folder>] [
        ferb leak <window> <times> [--within <KB>] -- <command> [arguments]
        ferb compare <old samples> <new samples>
        ferb diff <picture before> <picture after> [--save <file.png>]
+       ferb page <report folder>... --save <file.html>
        ferb clean [--older <days>] <folder>... | --delete <folder>...
        ferb who <port or file>...
        ferb build [--memory <GB>] [--disk <GB>] [--wait <seconds>] [--timeout <seconds>] -- <command> [arguments]
@@ -68,6 +70,7 @@ the app grows all along. compare: fails if a number in the new samples is above 
 diff: exits with 1 if the two pictures differ, and says where. --save writes that part of both, side by side.
 --repeat runs it that often and fails if it failed once. --expect-fail is for an app you broke on purpose: the run
 passes only if the test fails.
+page: puts the reports of these folders on one page, what failed first.
 who: says which programs listen on a port, or have a file open or run it. It stops none of them.
 build: runs one heavy command at a time on this PC, when 3 GB of memory and 5 GB of disk are free for it, or those
 given. It waits up to an hour, then exits with 77. It sets CARGO_BUILD_JOBS by the memory there is, unless you have,
@@ -124,6 +127,7 @@ fn main() -> ExitCode {
         Ok(Order::Leak(window, times, within, command)) => measure::leak(window, times, within, command),
         Ok(Order::Compare(old, new)) => measure::compare(old, new),
         Ok(Order::Diff(before, after, save)) => diff::run(before, after, save),
+        Ok(Order::Page(folders, file)) => page::run(folders, file),
         Ok(Order::Doctor) => {
             doctor::run();
             Ok(())
