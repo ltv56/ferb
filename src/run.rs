@@ -1,5 +1,6 @@
 use std::ffi::c_void;
-use std::os::windows::io::{FromRawHandle, OwnedHandle};
+use std::io::PipeWriter;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,21 +30,43 @@ pub enum End {
     Late,
 }
 
-/// Runs a program where nobody sees it, and stops all that it started.
-pub fn run(program: &[String], timeout: Duration) -> Result<End> {
-    let desktop = Desktop::new()?;
-    let _pointer = give_a_pointer(&desktop)?;
-    let job = Job::new()?;
-    let process = job.start(program, &desktop)?;
-    let time = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
-    match unsafe { WaitForSingleObject(process.0, time) } {
-        WAIT_TIMEOUT => return Ok(End::Late),
-        WAIT_FAILED => return Err(Error::from_thread()),
-        _ => {}
+/// A run whose test has ended. What it started is still there until this is dropped.
+pub struct Ended {
+    pub end: End,
+    // Dropped in this order: what runs is stopped before its desktop goes.
+    _job: Job,
+    desktop: Desktop,
+    _pointer: Arc<Pointer>,
+}
+
+impl Ended {
+    pub fn desktop(&self) -> HDESK {
+        self.desktop.handle
     }
-    let mut code = 0;
-    unsafe { GetExitCodeProcess(process.0, &mut code) }?;
-    Ok(End::Exit(code))
+}
+
+/// Runs a program where nobody sees it. It writes to the two streams given, or else to those of this program.
+pub fn run(program: &[String], timeout: Duration, streams: Option<[PipeWriter; 2]>) -> Result<Ended> {
+    let desktop = Desktop::new()?;
+    let pointer = give_a_pointer(&desktop)?;
+    let job = Job::new()?;
+    let process = job.start(program, &desktop, streams)?;
+    let time = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
+    let end = match unsafe { WaitForSingleObject(process.0, time) } {
+        WAIT_TIMEOUT => End::Late,
+        WAIT_FAILED => return Err(Error::from_thread()),
+        _ => {
+            let mut code = 0;
+            unsafe { GetExitCodeProcess(process.0, &mut code) }?;
+            End::Exit(code)
+        }
+    };
+    Ok(Ended {
+        end,
+        _job: job,
+        desktop,
+        _pointer: pointer,
+    })
 }
 
 /// The apps on that desktop have no mouse. This pointer is theirs, and `ferb mouse` moves it.
@@ -107,13 +130,21 @@ impl Job {
         Ok(job)
     }
 
-    fn start(&self, program: &[String], desktop: &Desktop) -> Result<Process> {
+    fn start(
+        &self,
+        program: &[String],
+        desktop: &Desktop,
+        streams: Option<[PipeWriter; 2]>,
+    ) -> Result<Process> {
         let mut line: Vec<u16> = command_line::join(program).encode_utf16().chain([0]).collect();
-        let [input, output, error] = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|which| {
-            let handle = unsafe { GetStdHandle(which) }.unwrap_or_default();
+        let [input, mut output, mut error] = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+            .map(|which| unsafe { GetStdHandle(which) }.unwrap_or_default());
+        if let Some([out, err]) = &streams {
+            (output, error) = (HANDLE(out.as_raw_handle()), HANDLE(err.as_raw_handle()));
+        }
+        for handle in [input, output, error] {
             let _ = unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT) };
-            handle
-        });
+        }
         let startup = STARTUPINFOW {
             cb: size_of::<STARTUPINFOW>() as u32,
             lpDesktop: PWSTR(desktop.name.as_ptr().cast_mut()),

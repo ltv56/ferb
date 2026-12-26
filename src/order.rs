@@ -11,8 +11,14 @@ const TURN_WAIT: Duration = Duration::from_secs(30);
 /// How long `wait` waits if not told otherwise.
 const EVENT_WAIT: Duration = Duration::from_secs(10);
 
+pub struct RunOptions<'a> {
+    pub timeout: Duration,
+    /// The folder for the report, if one is wanted.
+    pub report: Option<&'a str>,
+}
+
 pub enum Order<'a> {
-    Run(Duration, &'a [String]),
+    Run(RunOptions<'a>, &'a [String]),
     Mouse(Action),
     /// A window, and the file its picture goes into.
     Shot(&'a str, &'a str),
@@ -47,18 +53,25 @@ pub fn read(args: &[String]) -> Result<Order<'_>, String> {
 }
 
 fn read_run(mut rest: &[String]) -> Result<Order<'_>, String> {
-    let mut timeout = TIMEOUT;
+    let mut options = RunOptions {
+        timeout: TIMEOUT,
+        report: None,
+    };
     loop {
         match rest {
             [flag, seconds, more @ ..] if flag == "--timeout" => {
                 let seconds: u32 = seconds
                     .parse()
                     .map_err(|_| format!("{seconds:?} is no number of seconds"))?;
-                timeout = Duration::from_secs(seconds.into());
+                options.timeout = Duration::from_secs(seconds.into());
+                rest = more;
+            }
+            [flag, folder, more @ ..] if flag == "--report" && folder != "--" => {
+                options.report = Some(folder);
                 rest = more;
             }
             [flag, program @ ..] if flag == "--" && !program.is_empty() => {
-                return Ok(Order::Run(timeout, program));
+                return Ok(Order::Run(options, program));
             }
             _ => return Err("the program to run comes after --".to_owned()),
         }
@@ -141,7 +154,7 @@ mod tests {
 
     fn order(line: &str) -> Result<(u64, String), String> {
         match read(&words(line))? {
-            Order::Run(timeout, program) => Ok((timeout.as_secs(), program.join(" "))),
+            Order::Run(options, program) => Ok((options.timeout.as_secs(), program.join(" "))),
             _ => Err("not a run".to_owned()),
         }
     }
@@ -189,6 +202,7 @@ mod tests {
             "run app",
             "run --timeout -- app",
             "run --timeout -1 -- app",
+            "run --report -- app",
             "mouse",
             "mouse click",
             "mouse down 1 2",

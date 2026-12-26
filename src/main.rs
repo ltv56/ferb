@@ -1,21 +1,23 @@
 mod check;
 mod command_line;
-mod drop;
+mod drop_file;
 mod inside;
 mod mouse;
 mod order;
+mod report;
 mod run;
 mod shot;
 mod turn;
 mod wait;
 
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use order::Order;
+use order::{Order, RunOptions};
+use report::{Ending, Report};
 use run::End;
 
-const USAGE: &str = "usage: ferb run [--timeout <seconds>] -- <program> [arguments]
+const USAGE: &str = "usage: ferb run [--timeout <seconds>] [--report <folder>] -- <program> [arguments]
        ferb mouse move <x> <y> [ms] | down [ms] | up
        ferb shot <window> <file.png>
        ferb wait window <window> [ms]
@@ -27,6 +29,7 @@ const USAGE: &str = "usage: ferb run [--timeout <seconds>] -- <program> [argumen
 run: runs the program on a desktop that nobody sees, and stops all that it started.
 Its exit code says how the test went: 0 it passed, 77 it could not tell, anything else it failed.
 ferb answers with 0, 77 or 1 for that, and with 2 when the program did not run at all.
+--report writes result.json there, what the program said, and pictures of its windows if it did not pass.
 
 mouse: only inside a run. Moves a pointer that only the apps under test see, and its left button. Only one run at a
 time has a button down, so `down` waits up to 30 s for its turn, or the time given, and then exits with 77.
@@ -74,39 +77,85 @@ impl<T: Into<String>> From<T> for Stop {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let start = Instant::now();
     let done = match order::read(&args) {
-        Ok(Order::Run(timeout, program)) => return test(timeout, program),
+        Ok(Order::Run(options, program)) => return test(&options, program),
         Ok(Order::Mouse(action)) => mouse::run(&action),
         Ok(Order::Shot(window, file)) => shot::run(window, file),
         Ok(Order::Wait(until, time)) => wait::run(&until, time),
         Ok(Order::Check(window, exe, sources)) => check::run(window, exe, sources),
-        Ok(Order::Drop(file, to)) => drop::run(file, to),
+        Ok(Order::Drop(file, to)) => drop_file::run(file, to),
         Err(wrong) => Err(format!("{wrong}\n\n{USAGE}").into()),
     };
-    match done {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(stop) => {
-            eprintln!("{}", stop.why);
-            ExitCode::from(stop.code)
+    let (code, why) = done.map_or_else(|stop| (stop.code, stop.why), |()| (0, String::new()));
+    if !why.is_empty() {
+        eprintln!("{why}");
+    }
+    report::step(&args, start.elapsed(), code, &why);
+    ExitCode::from(code)
+}
+
+fn test(options: &RunOptions, program: &[String]) -> ExitCode {
+    match run_test(options, program) {
+        Ok(end) => {
+            let why = if end.why.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", end.why)
+            };
+            eprintln!("{}{why} ({:.1} s)", end.outcome, end.took.as_secs_f32());
+            ExitCode::from(end.exit)
+        }
+        Err(wrong) => {
+            eprintln!("{wrong}");
+            ExitCode::from(2)
         }
     }
 }
 
-fn test(timeout: Duration, program: &[String]) -> ExitCode {
+fn run_test(options: &RunOptions, program: &[String]) -> Result<Ending, String> {
+    let cannot = |error: std::io::Error| format!("cannot write the report: {error}");
+    let mut report = options
+        .report
+        .map(|folder| Report::begin(folder.as_ref()))
+        .transpose()
+        .map_err(cannot)?;
+    let streams = match &mut report {
+        Some(report) => Some([
+            report.stream(std::io::stdout()).map_err(cannot)?,
+            report.stream(std::io::stderr()).map_err(cannot)?,
+        ]),
+        None => None,
+    };
     let start = Instant::now();
-    let end = match run::run(program, timeout) {
-        Ok(end) => end,
-        Err(error) => {
-            eprintln!("could not run {}: {}", program[0], error.message());
-            return ExitCode::from(2);
-        }
+    let ended = run::run(program, options.timeout, streams)
+        .map_err(|error| format!("could not run {}: {}", program[0], error.message()))?;
+    let (outcome, why, exit) = match ended.end {
+        End::Exit(0) => ("PASS", String::new(), 0),
+        End::Exit(NOT_COUNTED) => ("NOT COUNTED", String::new(), 77),
+        End::Exit(code) => ("FAIL", format!("exit code {}", code.cast_signed()), 1),
+        End::Late => (
+            "FAIL",
+            format!("still running after {} s", options.timeout.as_secs()),
+            1,
+        ),
     };
-    let (outcome, answer) = match end {
-        End::Exit(0) => ("PASS".to_owned(), 0),
-        End::Exit(NOT_COUNTED) => ("NOT COUNTED".to_owned(), 77),
-        End::Exit(code) => (format!("FAIL exit code {}", code.cast_signed()), 1),
-        End::Late => (format!("FAIL still running after {} s", timeout.as_secs()), 1),
+    let ending = Ending {
+        outcome,
+        why,
+        exit,
+        took: start.elapsed(),
     };
-    eprintln!("{outcome} ({:.1} s)", start.elapsed().as_secs_f32());
-    ExitCode::from(answer)
+    let Some(report) = report else {
+        return Ok(ending);
+    };
+    let pictures = if exit == 0 {
+        Vec::new()
+    } else {
+        report.pictures(ended.desktop())
+    };
+    // Stops what is left, so that all it wrote is in.
+    drop(ended);
+    report.finish(&ending, program, &pictures).map_err(cannot)?;
+    Ok(ending)
 }

@@ -15,6 +15,14 @@ The test, and every app it starts, runs on a desktop that Windows never shows. I
 | anything else, or its time is up | `FAIL` | 1 |
 | it did not run at all | an error | 2 |
 
+## A report
+
+```powershell
+ferb run --report out -- python my_test.py
+```
+
+`out\result.json` says the outcome, how long it took, the commit of the folder you were in, and each `ferb` command of the test with its time and exit code. `out\output.log` holds what the test printed. A run that did not pass also leaves a picture of every window it had open.
+
 ## A mouse for the test
 
 Windows gives no mouse to a desktop that is not shown: `SetCursorPos` and `SendInput` fail there. So the test build of an app brings one along. Add this crate as an optional dependency and call it first:
