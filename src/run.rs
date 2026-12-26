@@ -2,6 +2,7 @@ use std::ffi::c_void;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::time::Duration;
 
+use ferb::pointer::{self, Pointer};
 use windows::Win32::Foundation::{
     GENERIC_ALL, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_FAILED, WAIT_TIMEOUT,
 };
@@ -30,6 +31,7 @@ pub enum End {
 /// Runs a program where nobody sees it, and stops all that it started.
 pub fn run(program: &[String], timeout: Duration) -> Result<End> {
     let desktop = Desktop::new()?;
+    let _pointer = give_a_pointer(&desktop)?;
     let job = Job::new()?;
     let process = job.start(program, &desktop)?;
     let time = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
@@ -41,6 +43,20 @@ pub fn run(program: &[String], timeout: Duration) -> Result<End> {
     let mut code = 0;
     unsafe { GetExitCodeProcess(process.0, &mut code) }?;
     Ok(End::Exit(code))
+}
+
+/// The apps on that desktop have no mouse. This pointer is theirs, and `ferb mouse` moves it.
+fn give_a_pointer(desktop: &Desktop) -> Result<Pointer> {
+    let name = desktop.name.to_string_lossy();
+    let pointer = Pointer::create(&name)?;
+    let tool = std::env::current_exe()?;
+    // The program inherits these.
+    // SAFETY: on Windows a variable may be changed with any number of threads.
+    unsafe {
+        std::env::set_var(pointer::VARIABLE, &name);
+        std::env::set_var("FERB", tool);
+    }
+    Ok(pointer)
 }
 
 /// Windows shows only one desktop at a time, and this is never that one. A window on it cannot come to the front of

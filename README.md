@@ -15,9 +15,33 @@ The test, and every app it starts, runs on a desktop that Windows never shows. I
 | anything else, or its time is up | `FAIL` | 1 |
 | it did not run at all | an error | 2 |
 
+## A mouse for the test
+
+Windows gives no mouse to a desktop that is not shown: `SetCursorPos` and `SendInput` fail there. So the test build of an app brings one along. Add this crate as an optional dependency and call it first:
+
+```rust
+fn main() -> std::io::Result<()> {
+    #[cfg(feature = "test-pointer")]
+    ferb::use_test_pointer()?;
+    // the app
+}
+```
+
+Then the test moves it, inside `ferb run`:
+
+```powershell
+ferb mouse move 200 120      # glides there, in pixels of the screen
+ferb mouse down
+ferb mouse move 600 120 300  # in 300 ms
+ferb mouse up
+```
+
+`use_test_pointer` rewrites four functions of user32 in its own process and in no other. Leave it out of the build you release. Exit code 0 of `ferb mouse` means that a window was sent the news, not that the app acted on it, so a test waits for what the app does.
+
 ## What it cannot do yet
 
-- Windows gives no mouse to a desktop that is not shown: `SetCursorPos` and `SendInput` fail there. Messages sent to a window (`PostMessage`) work, and so does taking its picture with `PrintWindow`. A pointer for tests comes next.
+- The mouse has its left button only: no wheel, no keys, no title bar, no cursor shape, no "the mouse left".
+- Two runs that drag at the same time get in each other's way.
 - The clipboard is shared with your desktop. A test that copies something replaces what you had copied.
 - `.cmd` and `.bat` files need `cmd /c` in front.
 

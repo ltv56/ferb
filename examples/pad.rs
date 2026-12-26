@@ -1,0 +1,227 @@
+//! A window that says what the mouse does to it, and `pad drive` and `pad scaled`, test scripts that move the
+//! mouse over it.
+use std::cell::Cell;
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio, exit};
+use std::thread::sleep;
+use std::time::Duration;
+
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR, ScreenToClient};
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
+    SetProcessDpiAwarenessContext,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, VK_LBUTTON,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
+    GetPhysicalCursorPos, GetWindowRect, MSG, RegisterClassW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowPos, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WNDCLASSW, WNDPROC, WS_EX_TOPMOST, WS_POPUP,
+    WS_VISIBLE,
+};
+use windows::core::{BOOL, w};
+
+/// Where the window is on the screen, and how large.
+const AT: (i32, i32) = (50, 50);
+const SIZE: (i32, i32) = (300, 200);
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.split_first() {
+        Some((mode, commands)) if mode == "drive" => drive(commands),
+        Some((mode, _)) if mode == "scaled" => scaled(),
+        mode => {
+            let own = ferb::use_test_pointer().unwrap();
+            // By hand it would open on the desktop of the user, and stay there.
+            if !own {
+                eprintln!("only inside `ferb run`");
+                exit(2);
+            }
+            println!("pointer of its own: {own}");
+            if mode.is_some_and(|(mode, _)| mode == "unaware") {
+                // Windows scales its pixels for it on a scaled monitor.
+                show(Some(compare));
+            } else {
+                be_aware();
+                show(Some(feel));
+            }
+        }
+    }
+}
+
+/// Speaks in real pixels from here on, like the tool.
+fn be_aware() {
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }.unwrap();
+}
+
+/// Starts a pad, and reads what it says.
+fn start(args: &[&str]) -> impl Iterator<Item = String> {
+    let pad = Command::new(std::env::current_exe().unwrap())
+        .args(args)
+        .stdout(Stdio::piped())
+        .spawn();
+    BufReader::new(pad.unwrap().stdout.take().unwrap())
+        .lines()
+        .map(Result::unwrap)
+}
+
+fn mouse(words: &[&str]) {
+    let status = Command::new(std::env::var("FERB").unwrap())
+        .arg("mouse")
+        .args(words)
+        .status()
+        .unwrap();
+    if !status.success() {
+        exit(status.code().unwrap());
+    }
+}
+
+/// Gives the mouse these commands one by one, each after the window has said that it felt the last one.
+fn drive(commands: &[String]) {
+    let mut said = start(&[]);
+    println!("{}\n{}", said.next().unwrap(), said.next().unwrap());
+    for command in commands {
+        let words: Vec<&str> = command.split(' ').collect();
+        mouse(&words);
+        let felt = match words[..] {
+            ["move", x, y, ..] => {
+                let [x, y] = [x, y].map(|side| side.parse::<i32>().unwrap());
+                format!("move {} {}", x - AT.0, y - AT.1)
+            }
+            _ => words[0].to_owned(),
+        };
+        println!("{}", said.find(|line| line.starts_with(&felt)).unwrap());
+    }
+}
+
+/// Puts a pad that is not DPI aware on a scaled monitor, and the pointer into its middle.
+fn scaled() {
+    be_aware();
+    let Some(monitor) = scaled_monitor() else {
+        eprintln!("no monitor is scaled above 100%");
+        exit(77);
+    };
+    // Its first two lines say that it is there.
+    let mut said = start(&["unaware"]).skip(2);
+    let mut place = RECT::default();
+    unsafe {
+        while FindWindowW(w!("ferb-pad"), None).is_err() {
+            sleep(Duration::from_millis(10));
+        }
+        let window = FindWindowW(w!("ferb-pad"), None).unwrap();
+        let (x, y) = (monitor.left + 100, monitor.top + 100);
+        SetWindowPos(
+            window,
+            None,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .unwrap();
+        GetWindowRect(window, &mut place).unwrap();
+    }
+    let middle =
+        [(place.left + place.right) / 2, (place.top + place.bottom) / 2].map(|side| side.to_string());
+    mouse(&["move", &middle[0], &middle[1], "0"]);
+    println!("{}", said.next().unwrap());
+}
+
+fn scaled_monitor() -> Option<RECT> {
+    unsafe extern "system" fn look(monitor: HMONITOR, _: HDC, place: *mut RECT, found: LPARAM) -> BOOL {
+        let (mut across, mut down) = (0, 0);
+        let known = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut across, &mut down) };
+        if known.is_ok() && across > 96 {
+            unsafe { *(found.0 as *mut Option<RECT>) = Some(*place) };
+            return false.into();
+        }
+        true.into()
+    }
+    let mut found: Option<RECT> = None;
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(look), LPARAM((&raw mut found) as isize)) };
+    found
+}
+
+/// For the pad that Windows scales: the place in the window that the message gives, and the one it gets by asking.
+extern "system" fn compare(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if message != WM_MOUSEMOVE {
+        return unsafe { DefWindowProcW(window, message, wparam, lparam) };
+    }
+    let mut asked = POINT::default();
+    unsafe {
+        GetCursorPos(&mut asked).unwrap();
+        let _ = ScreenToClient(window, &mut asked);
+    }
+    let (x, y) = (lparam.0 as i16, (lparam.0 >> 16) as i16);
+    println!("{x} {y} {} {}", asked.x, asked.y);
+    LRESULT(0)
+}
+
+thread_local!(static MOVES: Cell<u32> = const { Cell::new(0) });
+
+extern "system" fn feel(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let (x, y) = (lparam.0 as i16, (lparam.0 >> 16) as i16);
+    let (mut cursor, mut physical) = (POINT::default(), POINT::default());
+    // An app may ask either way, so both must answer the same.
+    let seen = unsafe { GetCursorPos(&mut cursor) }.is_ok()
+        && unsafe { GetPhysicalCursorPos(&mut physical) }.is_ok()
+        && physical == cursor;
+    let button = VK_LBUTTON.0.into();
+    let held = unsafe { GetAsyncKeyState(button) < 0 && GetKeyState(button) < 0 };
+    let asked = format!(
+        "cursor {seen} {} {} held {held} keys {}",
+        cursor.x, cursor.y, wparam.0
+    );
+    match message {
+        WM_MOUSEMOVE => {
+            let moves = MOVES.get() + 1;
+            MOVES.set(moves);
+            println!("move {x} {y} | {asked} | {moves} moves");
+        }
+        WM_LBUTTONDOWN => {
+            unsafe { SetCapture(window) };
+            println!("down {x} {y} | {asked}");
+        }
+        WM_LBUTTONUP => {
+            unsafe { ReleaseCapture() }.unwrap();
+            println!("up {x} {y} | {asked}");
+        }
+        _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
+    }
+    LRESULT(0)
+}
+
+fn show(feel: WNDPROC) {
+    let class = WNDCLASSW {
+        lpfnWndProc: feel,
+        lpszClassName: w!("ferb-pad"),
+        ..Default::default()
+    };
+    unsafe {
+        RegisterClassW(&class);
+        let (style, (x, y), (width, height)) = (WS_POPUP | WS_VISIBLE, AT, SIZE);
+        CreateWindowExW(
+            WS_EX_TOPMOST,
+            class.lpszClassName,
+            w!(""),
+            style,
+            x,
+            y,
+            width,
+            height,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        println!("shown");
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).as_bool() {
+            DispatchMessageW(&message);
+        }
+    }
+}

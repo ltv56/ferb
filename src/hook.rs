@@ -1,0 +1,76 @@
+//! Makes this process read the pointer of its run where it asks Windows for the mouse.
+
+use std::ffi::c_void;
+use std::io;
+
+use windows::Win32::Foundation::{FARPROC, POINT};
+use windows::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, PAGE_PROTECTION_FLAGS, VirtualProtect};
+use windows::Win32::System::Threading::GetCurrentProcess;
+use windows::Win32::UI::HiDpi::PhysicalToLogicalPointForPerMonitorDPI;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON;
+use windows::core::{BOOL, PCSTR, s, w};
+
+use crate::pointer::{LEFT, Pointer};
+
+static POINTER: std::sync::OnceLock<Pointer> = std::sync::OnceLock::new();
+
+pub fn install(pointer: Pointer) -> io::Result<()> {
+    // The first one stays. A second call writes the same again, and answers for what it did itself.
+    let _ = POINTER.set(pointer);
+    let user32 = unsafe { LoadLibraryW(w!("user32.dll")) }?;
+    let find = |name: PCSTR| -> io::Result<*mut u8> {
+        let function: FARPROC = unsafe { GetProcAddress(user32, name) };
+        function
+            .map(|function| function as *const () as *mut u8)
+            .ok_or_else(io::Error::last_os_error)
+    };
+    let cursor = cursor as *const c_void;
+    let key = key as *const c_void;
+    // All are found before any is changed. The two for the cursor may be one and the same function.
+    let found = [
+        (find(s!("GetCursorPos"))?, cursor),
+        (find(s!("GetPhysicalCursorPos"))?, cursor),
+        (find(s!("GetAsyncKeyState"))?, key),
+        (find(s!("GetKeyState"))?, key),
+    ];
+    for (function, to) in found {
+        unsafe { jump(function, to) }?;
+    }
+    Ok(())
+}
+
+/// Sends every call of `function` on to `to`, with `mov rax, to` and `jmp rax`. These twelve bytes fit into each of
+/// the four: the shortest of them is as long.
+///
+/// # Safety
+/// No other thread may be in `function`.
+unsafe fn jump(function: *mut u8, to: *const c_void) -> windows::core::Result<()> {
+    let mut code = [0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0];
+    code[2..10].copy_from_slice(&(to as u64).to_le_bytes());
+    let mut old = PAGE_PROTECTION_FLAGS::default();
+    unsafe {
+        VirtualProtect(function.cast(), code.len(), PAGE_EXECUTE_READWRITE, &mut old)?;
+        function.copy_from_nonoverlapping(code.as_ptr(), code.len());
+        VirtualProtect(function.cast(), code.len(), old, &mut old)?;
+        FlushInstructionCache(GetCurrentProcess(), Some(function.cast()), code.len())
+    }
+}
+
+unsafe extern "system" fn cursor(at: *mut POINT) -> BOOL {
+    let (Some(at), Some(pointer)) = (unsafe { at.as_mut() }, POINTER.get()) else {
+        return false.into();
+    };
+    (at.x, at.y) = pointer.at();
+    // Those are real pixels. An app that Windows scales reckons in its own, and gets the place in those.
+    let _ = unsafe { PhysicalToLogicalPointForPerMonitorDPI(None, at) };
+    true.into()
+}
+
+/// The keyboard is not imitated: every key but the left button reads as up.
+extern "system" fn key(key: i32) -> i16 {
+    let left = key == i32::from(VK_LBUTTON.0);
+    let down = left && POINTER.get().is_some_and(|pointer| pointer.held() & LEFT != 0);
+    if down { i16::MIN } else { 0 }
+}

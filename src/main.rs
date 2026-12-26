@@ -1,30 +1,53 @@
 mod command_line;
+mod mouse;
 mod run;
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use mouse::Action;
 use run::End;
 
 const USAGE: &str = "usage: ferb run [--timeout <seconds>] -- <program> [arguments]
+       ferb mouse move <x> <y> [ms] | down | up
 
-Runs the program on a desktop that nobody sees, and stops all that it started.
+run: runs the program on a desktop that nobody sees, and stops all that it started.
 Its exit code says how the test went: 0 it passed, 77 it could not tell, anything else it failed.
-ferb answers with 0, 77 or 1 for that, and with 2 when the program did not run at all.";
+ferb answers with 0, 77 or 1 for that, and with 2 when the program did not run at all.
+
+mouse: only inside a run. Moves a pointer that only the apps under test see, and its left button.
+0 means that the news was sent, if there was a window to send it to, not that the app acted on it.
+Wait for what it does.";
 
 /// What a test answers when it could not check anything. Other test runners use this number too.
 const NOT_COUNTED: u32 = 77;
 const TIMEOUT: Duration = Duration::from_secs(60);
+const MOVE_TIME: Duration = Duration::from_millis(100);
+
+enum Order<'a> {
+    Run(Duration, &'a [String]),
+    Mouse(Action),
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (timeout, program) = match read(&args) {
-        Ok(order) => order,
+    match read(&args) {
+        Ok(Order::Run(timeout, program)) => test(timeout, program),
+        Ok(Order::Mouse(action)) => match mouse::run(&action) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(wrong) => {
+                eprintln!("{wrong}");
+                ExitCode::from(2)
+            }
+        },
         Err(wrong) => {
             eprintln!("{wrong}\n\n{USAGE}");
-            return ExitCode::from(2);
+            ExitCode::from(2)
         }
-    };
+    }
+}
+
+fn test(timeout: Duration, program: &[String]) -> ExitCode {
     let start = Instant::now();
     let end = match run::run(program, timeout) {
         Ok(end) => end,
@@ -43,11 +66,16 @@ fn main() -> ExitCode {
     ExitCode::from(answer)
 }
 
-fn read(args: &[String]) -> Result<(Duration, &[String]), String> {
-    let (command, mut rest) = args.split_first().ok_or("what should it do?")?;
-    if command != "run" {
-        return Err(format!("there is no command {command:?}"));
+fn read(args: &[String]) -> Result<Order<'_>, String> {
+    let (command, rest) = args.split_first().ok_or("what should it do?")?;
+    match command.as_str() {
+        "run" => read_run(rest),
+        "mouse" => read_mouse(rest).map(Order::Mouse),
+        _ => Err(format!("there is no command {command:?}")),
     }
+}
+
+fn read_run(mut rest: &[String]) -> Result<Order<'_>, String> {
     let mut timeout = TIMEOUT;
     loop {
         match rest {
@@ -58,9 +86,39 @@ fn read(args: &[String]) -> Result<(Duration, &[String]), String> {
                 timeout = Duration::from_secs(seconds.into());
                 rest = more;
             }
-            [flag, program @ ..] if flag == "--" && !program.is_empty() => return Ok((timeout, program)),
+            [flag, program @ ..] if flag == "--" && !program.is_empty() => {
+                return Ok(Order::Run(timeout, program));
+            }
             _ => return Err("the program to run comes after --".to_owned()),
         }
+    }
+}
+
+fn read_mouse(words: &[String]) -> Result<Action, String> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let side = |word: &str| {
+        word.parse::<i16>()
+            .map_err(|_| format!("{word:?} is no place on a screen"))
+    };
+    match words[..] {
+        ["down"] => Ok(Action::Down),
+        ["up"] => Ok(Action::Up),
+        ["move", x, y, ref time @ ..] if time.len() <= 1 => {
+            let time = match time.first() {
+                Some(ms) => {
+                    let ms: u32 = ms
+                        .parse()
+                        .map_err(|_| format!("{ms:?} is no number of milliseconds"))?;
+                    Duration::from_millis(ms.into())
+                }
+                None => MOVE_TIME,
+            };
+            Ok(Action::Move {
+                to: (side(x)?, side(y)?),
+                time,
+            })
+        }
+        _ => Err("the mouse can move <x> <y> [ms], go down or go up".to_owned()),
     }
 }
 
@@ -68,9 +126,33 @@ fn read(args: &[String]) -> Result<(Duration, &[String]), String> {
 mod tests {
     use super::*;
 
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
     fn order(line: &str) -> Result<(u64, String), String> {
-        let args: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
-        read(&args).map(|(timeout, program)| (timeout.as_secs(), program.join(" ")))
+        match read(&words(line))? {
+            Order::Run(timeout, program) => Ok((timeout.as_secs(), program.join(" "))),
+            Order::Mouse(action) => Err(format!("{action:?}")),
+        }
+    }
+
+    #[test]
+    fn the_mouse_moves_in_a_tenth_of_a_second_if_not_told_otherwise() {
+        let action = |line| match read(&words(line)) {
+            Ok(Order::Mouse(action)) => Some(action),
+            _ => None,
+        };
+        let moves = |to, ms| {
+            Some(Action::Move {
+                to,
+                time: Duration::from_millis(ms),
+            })
+        };
+        assert_eq!(action("mouse move 5 -6"), moves((5, -6), 100));
+        assert_eq!(action("mouse move 5 6 0"), moves((5, 6), 0));
+        assert_eq!(action("mouse down"), Some(Action::Down));
+        assert_eq!(action("mouse up"), Some(Action::Up));
     }
 
     #[test]
@@ -92,8 +174,16 @@ mod tests {
             "run app",
             "run --timeout -- app",
             "run --timeout -1 -- app",
+            "mouse",
+            "mouse click",
+            "mouse down 1",
+            "mouse move 1",
+            "mouse move a 1",
+            "mouse move 1 40000",
+            "mouse move 1 1 -5",
+            "mouse move 1 1 5 6",
         ] {
-            assert!(order(line).is_err(), "{line}");
+            assert!(read(&words(line)).is_err(), "{line}");
         }
     }
 }
