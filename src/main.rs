@@ -5,6 +5,7 @@ mod doctor;
 mod drop_file;
 mod inside;
 mod machine;
+mod measure;
 mod mouse;
 mod order;
 mod queue;
@@ -32,6 +33,9 @@ const USAGE: &str = "usage: ferb run [--timeout <seconds>] [--report <folder>] -
        ferb check <window> <exe> [source folder]
        ferb drop <file> <x> <y>
        ferb doctor
+       ferb measure <window> [--for <seconds>] [--save <file>]
+       ferb leak <window> <times> [--within <KB>] -- <command> [arguments]
+       ferb compare <old samples> <new samples>
        ferb clean [--older <days>] <folder>... | --delete <folder>...
        ferb who <port or file>...
        ferb build [--memory <GB>] [--disk <GB>] [--wait <seconds>] [--timeout <seconds>] -- <command> [arguments]
@@ -54,6 +58,10 @@ check: only inside a run. Exits with 77 if the window is not of that program, or
 under the source folder. drop: only inside a run. Drags the file to that place, and exits with 1 if it is not taken.
 doctor: says what on this PC could spoil a test.
 clean: lists what builds and tests left under these folders. --delete removes the ones you name.
+measure: inside a run, the private memory of the app and the CPU it takes over 3 s, or those given, one second after
+it was asked. --save adds the numbers to a file. leak: runs the command this many times, and fails if the memory of
+the app grows all along. compare: fails if a number in the new samples is above all of the old ones; each file needs
+5 samples. With the screen off or locked, nothing is measured, and the exit code is 77.
 who: says which programs listen on a port, or have a file open or run it. It stops none of them.
 build: runs one heavy command at a time on this PC, when 3 GB of memory and 5 GB of disk are free for it, or those
 given. It waits up to an hour, then exits with 77. It sets CARGO_BUILD_JOBS by the memory there is, unless you have,
@@ -106,6 +114,9 @@ fn main() -> ExitCode {
         Ok(Order::Clean(folders, older)) => clean::list(folders, older),
         Ok(Order::Delete(folders)) => clean::delete(folders),
         Ok(Order::Who(things)) => who::run(things),
+        Ok(Order::Measure(window, time, file)) => measure::run(window, time, file),
+        Ok(Order::Leak(window, times, within, command)) => measure::leak(window, times, within, command),
+        Ok(Order::Compare(old, new)) => measure::compare(old, new),
         Ok(Order::Doctor) => {
             doctor::run();
             Ok(())

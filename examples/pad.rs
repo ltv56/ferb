@@ -51,6 +51,13 @@ fn main() {
                 show(Some(compare));
             } else {
                 be_aware();
+                if std::env::var_os("PAD_BUSY").is_some() {
+                    std::thread::spawn(|| {
+                        loop {
+                            std::hint::spin_loop();
+                        }
+                    });
+                }
                 show(Some(feel));
             }
         }
@@ -207,6 +214,24 @@ thread_local!(static COLOR: Cell<u32> = const { Cell::new(GREEN) });
 const GREEN: u32 = 0x0000_8000;
 const RED: u32 = 0x0000_00ff;
 
+/// With `PAD_KEEPS=always` it holds on to one more MB at each release, as a leak does; with a number, only that many
+/// times, as a cache does; with `after:` and a number, only once that many have passed.
+fn keep() {
+    thread_local!(static RELEASES: Cell<u32> = const { Cell::new(0) });
+    let Ok(keeps) = std::env::var("PAD_KEEPS") else {
+        return;
+    };
+    let before = RELEASES.get();
+    RELEASES.set(before + 1);
+    let now = match keeps.strip_prefix("after:") {
+        Some(start) => before >= start.parse().unwrap(),
+        None => keeps.parse().map_or(true, |limit: u32| before < limit),
+    };
+    if now {
+        std::mem::forget(std::hint::black_box(vec![1u8; 1 << 20]));
+    }
+}
+
 fn turn(window: HWND, color: u32) {
     COLOR.set(color);
     let _ = unsafe { InvalidateRect(Some(window), None, false) };
@@ -249,6 +274,7 @@ extern "system" fn feel(window: HWND, message: u32, wparam: WPARAM, lparam: LPAR
             println!("down {x} {y} | {asked}");
         }
         WM_LBUTTONUP => {
+            keep();
             turn(window, GREEN);
             unsafe { ReleaseCapture() }.unwrap();
             println!("up {x} {y} | {asked}");

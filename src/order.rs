@@ -6,6 +6,10 @@ use crate::queue::Needs;
 use crate::mouse::Action;
 use crate::wait::{Until, Want};
 
+const MEASURE_TIME: Duration = Duration::from_secs(3);
+const LEAST_TIMES: usize = 8;
+/// Private memory of a window moves by about this much on its own.
+const WITHIN_KB: u64 = 256;
 const BUILD_WAIT: Duration = Duration::from_secs(3600);
 const BUILD_TIME: Duration = Duration::from_secs(3600);
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -40,6 +44,12 @@ pub enum Order<'a> {
     Delete(&'a [String]),
     /// Ports and files.
     Who(&'a [String]),
+    /// Window, for how long, and where to add the sample.
+    Measure(&'a str, Duration, Option<&'a str>),
+    /// Window, how many times, the growth that is let by in KB, and what to do each time.
+    Leak(&'a str, usize, u64, &'a [String]),
+    /// Samples of the old, and of the new.
+    Compare(&'a str, &'a str),
 }
 
 pub fn read(args: &[String]) -> Result<Order<'_>, String> {
@@ -60,6 +70,12 @@ pub fn read(args: &[String]) -> Result<Order<'_>, String> {
         "doctor" if rest.is_empty() => Ok(Order::Doctor),
         "build" => read_build(rest),
         "who" if !rest.is_empty() => Ok(Order::Who(rest)),
+        "measure" => read_measure(rest),
+        "leak" => read_leak(rest),
+        "compare" => match rest {
+            [old, new] => Ok(Order::Compare(old, new)),
+            _ => Err("compare takes two files: the old samples and the new".to_owned()),
+        },
         "clean" => match rest {
             [flag, folders @ ..] if flag == "--delete" && !folders.is_empty() => Ok(Order::Delete(folders)),
             [flag, days, folders @ ..] if flag == "--older" && !folders.is_empty() => {
@@ -179,6 +195,55 @@ fn read_build(mut rest: &[String]) -> Result<Order<'_>, String> {
     }
 }
 
+fn read_measure(rest: &[String]) -> Result<Order<'_>, String> {
+    let [window, options @ ..] = rest else {
+        return Err("no window given".to_owned());
+    };
+    let mut options = options;
+    let (mut time, mut file) = (MEASURE_TIME, None);
+    while let [word, value, more @ ..] = options {
+        match word.as_str() {
+            "--for" => {
+                let seconds = value.parse().ok().filter(|seconds| (1..=3600).contains(seconds));
+                time = Duration::from_secs(
+                    seconds.ok_or_else(|| format!("{value:?} is not 1 to 3600 seconds"))?,
+                );
+            }
+            "--save" => file = Some(value.as_str()),
+            _ => return Err(format!("measure does not take {word:?}")),
+        }
+        options = more;
+    }
+    match options {
+        [] => Ok(Order::Measure(window, time, file)),
+        [word, ..] => Err(format!("{word:?} needs a value")),
+    }
+}
+
+fn read_leak(rest: &[String]) -> Result<Order<'_>, String> {
+    let usage = || "leak takes a window, a number of times, and after -- a command".to_owned();
+    let [window, times, more @ ..] = rest else {
+        return Err(usage());
+    };
+    let times = times
+        .parse()
+        .ok()
+        .filter(|times| (LEAST_TIMES..=100_000).contains(times));
+    let times = times.ok_or_else(|| format!("leak needs at least {LEAST_TIMES} times to see a trend"))?;
+    let (within, command) = match more {
+        [flag, kb, dashes, command @ ..] if flag == "--within" && dashes == "--" => (
+            kb.parse().map_err(|_| format!("{kb:?} is not a number of KB"))?,
+            command,
+        ),
+        [dashes, command @ ..] if dashes == "--" => (WITHIN_KB, command),
+        _ => return Err(usage()),
+    };
+    if command.is_empty() {
+        return Err(usage());
+    }
+    Ok(Order::Leak(window, times, within, command))
+}
+
 /// One side of a place on the screen.
 fn side(word: &str) -> Result<i16, String> {
     word.parse()
@@ -285,6 +350,15 @@ mod tests {
             "drop file 1 a",
             "doctor now",
             "who",
+            "measure",
+            "measure x --for",
+            "measure x --for 0",
+            "measure x --often 3",
+            "leak x 8",
+            "leak x 7 -- cmd",
+            "leak x 8 --",
+            "leak x 8 --within some -- cmd",
+            "compare a",
             "clean",
             "clean --delete",
             "clean --older soon .",

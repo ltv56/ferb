@@ -26,6 +26,24 @@ Only one `ferb build` on the PC runs at a time, whatever the project or terminal
 
 It ends with the exit code of the command, and stops what the command left running. A command still running after an hour is stopped (`--timeout`). There is no service: when nothing builds, nothing runs.
 
+## What it costs
+
+Inside a run, once the app shows its window:
+
+```powershell
+ferb measure "My window" --save new.jsonl           # private memory and CPU, over 3 s (--for)
+ferb leak "My window" 100 -- ferb mouse up           # does the memory stop growing?
+ferb compare old.jsonl new.jsonl                    # anywhere: is the new build worse?
+```
+
+`measure` adds up the process of the window and the ones it started. It first lets one second pass, as a window that just appeared is still starting: in the tests' own app that second holds 100 times the work of one at rest. Work is counted in CPU cycles.
+
+`compare` takes five samples of each build at least, best measured in turn: old, new, old, new. A number counts as worse or better only if the two sets do not overlap, which chance alone brings about less than once in a hundred times. To see the noise of your own app, compare a build with itself. Any numbers can be compared, not only those of `measure`: one JSON object to a line, such as `{"frame_ms":4.1}`, the lower the better.
+
+`leak` looks at the memory after each time. It fails only if the memory grew from each quarter of the times to the next. If it grew late but not all along, it answers 77: a cache that fills late looks like a leak that begins late. A garbage-collected app needs many times: a .NET window that was only moved over seemed to leak at 30, and was level at 150.
+
+Nothing is measured with the screen off or locked, as Windows draws little then. Frame times are not measured: from outside the app that takes an administrator. An app can write its own for `compare`. Whether memory and CPU on the hidden desktop are those on a real screen has not been checked.
+
 ## What builds and tests leave behind
 
 ```powershell
