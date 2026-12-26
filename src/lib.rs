@@ -11,9 +11,13 @@ use std::io;
 /// nothing and returns false.
 ///
 /// Call it first in `main`, before other threads start, and only in a test build: it rewrites the start of
-/// `GetCursorPos`, `GetPhysicalCursorPos`, `GetAsyncKeyState` and `GetKeyState` in this process. No other process is
-/// touched. A process that the app starts has to call it as well. The keyboard is not imitated: the last two then
-/// say that every key but the left button is up.
+/// `GetCursorPos`, `GetPhysicalCursorPos`, `GetAsyncKeyState`, `GetKeyState`, `RegisterHotKey` and
+/// `UnregisterHotKey` in this process. No other process is touched. A process that the app starts has to call it as
+/// well. The keyboard is not imitated: `GetAsyncKeyState` and `GetKeyState` then say that every key but the left
+/// button is up.
+///
+/// The app is told that it has the hotkeys it asks for, and takes none: all desktops share one list of them, so it
+/// would take them from the user.
 ///
 /// # Errors
 /// The run cannot be reached, or Windows refuses the change. The app should stop then: the test would not be

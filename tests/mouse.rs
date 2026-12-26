@@ -1,8 +1,11 @@
 //! A window under a mouse that only the test has.
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use ferb::pointer::Pointer;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    MOD_ALT, MOD_CONTROL, MOD_SHIFT, RegisterHotKey, UnregisterHotKey, VK_F24,
+};
 
 fn tool() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ferb"));
@@ -155,4 +158,32 @@ fn an_app_that_is_not_dpi_aware_gets_the_pointer_in_its_own_pixels() {
         panic!("{said}")
     };
     assert!((x - asked_x).abs() <= 1 && (y - asked_y).abs() <= 1, "{said}");
+}
+
+/// All desktops share one list of hotkeys, so an app under test would take one from the user.
+#[test]
+fn an_app_under_test_takes_no_hotkey_from_the_user() {
+    let held = std::env::temp_dir().join(format!("ferb-hotkey-{}", std::process::id()));
+    let _ = std::fs::remove_file(&held);
+    let pad = PathBuf::from(env!("CARGO_BIN_EXE_ferb"))
+        .with_file_name("examples")
+        .join("pad.exe");
+    let mut run = tool();
+    run.args(["run", "--timeout", "20", "--"]).arg(pad).arg("hotkey");
+    let run = run.arg(&held).stdout(Stdio::piped()).spawn().unwrap();
+    for _ in 0..1000 {
+        if held.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let keys = MOD_CONTROL | MOD_ALT | MOD_SHIFT;
+    let ours = unsafe { RegisterHotKey(None, 1, keys, VK_F24.0.into()) };
+    let _ = unsafe { UnregisterHotKey(None, 1) };
+    std::fs::remove_file(&held).expect("the app did not start");
+    let output = run.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(said.trim(), "the app has its hotkey: true");
+    ours.expect("the app under test holds the hotkey of the user");
 }

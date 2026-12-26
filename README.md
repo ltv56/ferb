@@ -52,7 +52,7 @@ ferb mouse move 600 120 300  # in 300 ms
 ferb mouse up
 ```
 
-`use_test_pointer` rewrites four functions of user32 in its own process and in no other. Leave it out of the build you release. Exit code 0 of `ferb mouse` means that a window was sent the news, not that the app acted on it, so a test waits for what the app does.
+`use_test_pointer` rewrites six functions of user32 in its own process and in no other. Leave it out of the build you release. Four are for the mouse. The other two are `RegisterHotKey` and `UnregisterHotKey`: all desktops share one list of hotkeys, so an app under test would take yours. It is told that it has them, and takes none. Exit code 0 of `ferb mouse` means that a window was sent the news, not that the app acted on it, so a test waits for what the app does.
 
 Windows runs only one drag at a time, so only one run has a button down at any moment. `down` waits for its turn, 30 s at most (`ferb mouse down <ms>` changes that), and then exits with 77. Runs can go on side by side otherwise.
 
@@ -79,6 +79,7 @@ ferb check "My app" target\debug\app.exe .    # 77 unless that window is that pr
 ## What it cannot do yet
 
 - The mouse has its left button only: no wheel, no keys, no title bar, no cursor shape, no "the mouse left".
+- An app that does not call `use_test_pointer` and registers a hotkey takes it from your desktop too, for as long as it runs.
 - The clipboard is shared with your desktop: a test that copies replaces what you had copied. A window station of its own would separate it, but Windows draws no window there.
 - `.cmd` and `.bat` files need `cmd /c` in front.
 

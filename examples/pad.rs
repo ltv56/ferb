@@ -16,7 +16,8 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, VK_LBUTTON,
+    GetAsyncKeyState, GetKeyState, MOD_ALT, MOD_CONTROL, MOD_SHIFT, RegisterHotKey, ReleaseCapture,
+    SetCapture, UnregisterHotKey, VK_F24, VK_LBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
@@ -36,6 +37,7 @@ fn main() {
         Some((mode, commands)) if mode == "drive" => drive(commands),
         Some((mode, _)) if mode == "scaled" => scaled(),
         Some((mode, commands)) if mode == "script" => script(commands),
+        Some((mode, held)) if mode == "hotkey" => hotkey(&held[0]),
         mode => {
             let own = ferb::use_test_pointer().unwrap();
             // By hand it would open on the desktop of the user, and stay there.
@@ -53,6 +55,23 @@ fn main() {
             }
         }
     }
+}
+
+/// Takes a hotkey as an app would, and keeps it until the file it writes is gone.
+fn hotkey(held: &str) {
+    assert!(ferb::use_test_pointer().unwrap(), "only inside `ferb run`");
+    // No keyboard has F24, so this is nobody's.
+    let keys = MOD_CONTROL | MOD_ALT | MOD_SHIFT;
+    let taken = unsafe { RegisterHotKey(None, 1, keys, VK_F24.0.into()) };
+    println!("the app has its hotkey: {}", taken.is_ok());
+    std::fs::write(held, "").unwrap();
+    for _ in 0..1000 {
+        if !std::path::Path::new(held).exists() {
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    let _ = unsafe { UnregisterHotKey(None, 1) };
 }
 
 /// Speaks in real pixels from here on, like the tool.

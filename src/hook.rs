@@ -1,9 +1,10 @@
-//! Makes this process read the pointer of its run where it asks Windows for the mouse.
+//! Makes this process read the pointer of its run where it asks Windows for the mouse, and keeps it from taking
+//! hotkeys, which all desktops share.
 
 use std::ffi::c_void;
 use std::io;
 
-use windows::Win32::Foundation::{FARPROC, POINT};
+use windows::Win32::Foundation::{FARPROC, HWND, POINT};
 use windows::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, PAGE_PROTECTION_FLAGS, VirtualProtect};
@@ -28,12 +29,16 @@ pub fn install(pointer: Pointer) -> io::Result<()> {
     };
     let cursor = cursor as *const c_void;
     let key = key as *const c_void;
+    let register = register_hotkey as *const c_void;
+    let unregister = unregister_hotkey as *const c_void;
     // All are found before any is changed. The two for the cursor may be one and the same function.
     let found = [
         (find(s!("GetCursorPos"))?, cursor),
         (find(s!("GetPhysicalCursorPos"))?, cursor),
         (find(s!("GetAsyncKeyState"))?, key),
         (find(s!("GetKeyState"))?, key),
+        (find(s!("RegisterHotKey"))?, register),
+        (find(s!("UnregisterHotKey"))?, unregister),
     ];
     for (function, to) in found {
         unsafe { jump(function, to) }?;
@@ -42,7 +47,7 @@ pub fn install(pointer: Pointer) -> io::Result<()> {
 }
 
 /// Sends every call of `function` on to `to`, with `mov rax, to` and `jmp rax`. These twelve bytes fit into each of
-/// the four: the shortest of them is as long.
+/// them: the shortest has sixteen before the next one.
 ///
 /// # Safety
 /// No other thread may be in `function`.
@@ -73,4 +78,13 @@ extern "system" fn key(key: i32) -> i16 {
     let left = key == i32::from(VK_LBUTTON.0);
     let down = left && POINTER.get().is_some_and(|pointer| pointer.held() & LEFT != 0);
     if down { i16::MIN } else { 0 }
+}
+
+/// Says yes and takes nothing. No key press reaches the desktop of a run, so it would never come anyway.
+extern "system" fn register_hotkey(_: HWND, _: i32, _: u32, _: u32) -> BOOL {
+    true.into()
+}
+
+extern "system" fn unregister_hotkey(_: HWND, _: i32) -> BOOL {
+    true.into()
 }
