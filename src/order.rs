@@ -1,6 +1,7 @@
 //! What the command line asks for.
 use std::time::Duration;
 
+use crate::keys::{self, Combo};
 use crate::queue::Needs;
 
 use crate::mouse::Action;
@@ -58,6 +59,10 @@ pub enum Order<'a> {
     Diff(&'a str, &'a str, Option<&'a str>),
     /// Folders of reports, and the page to write.
     Page(&'a [String], &'a str),
+    /// Window and text.
+    Type(&'a str, &'a str),
+    /// Window and key.
+    Key(&'a str, Combo),
 }
 
 pub fn read(args: &[String]) -> Result<Order<'_>, String> {
@@ -80,6 +85,14 @@ pub fn read(args: &[String]) -> Result<Order<'_>, String> {
         "who" if !rest.is_empty() => Ok(Order::Who(rest)),
         "measure" => read_measure(rest),
         "leak" => read_leak(rest),
+        "type" => match rest {
+            [window, text] => Ok(Order::Type(window, text)),
+            _ => Err("type takes a window and a text".to_owned()),
+        },
+        "key" => match rest {
+            [window, combo] => Ok(Order::Key(window, keys::combo(combo)?)),
+            _ => Err("key takes a window and a key, such as enter or ctrl+s".to_owned()),
+        },
         "page" => match rest {
             [folders @ .., flag, file] if flag == "--save" && !folders.is_empty() => {
                 Ok(Order::Page(folders, file))
@@ -390,6 +403,8 @@ mod tests {
             "leak x 8 --within some -- cmd",
             "compare a",
             "diff a",
+            "type a",
+            "key a hyper+x",
             "page a",
             "page --save x.html",
             "diff a b --save",

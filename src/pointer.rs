@@ -28,6 +28,8 @@ struct State {
     held: AtomicU32,
     /// 0: the turn is not wanted. 1: `ferb mouse down` asks for it. 2: the run holds it.
     turn: AtomicU32,
+    /// The keys that `ferb key` holds down, one bit for each of the 256 that Windows numbers.
+    keys: [AtomicU32; 8],
 }
 
 /// Where the pointer of a run is, and which of its buttons are down.
@@ -51,6 +53,7 @@ impl Pointer {
         pointer.put((0, 0));
         pointer.hold(0);
         pointer.end_turn();
+        (0..256).for_each(|key| pointer.press(key, false));
         Ok(pointer)
     }
 
@@ -90,6 +93,19 @@ impl Pointer {
 
     pub fn hold(&self, buttons: u32) {
         self.state().held.store(buttons, SeqCst);
+    }
+
+    pub fn press(&self, key: u16, down: bool) {
+        let (at, bit) = (usize::from(key / 32) % 8, 1 << (key % 32));
+        if down {
+            self.state().keys[at].fetch_or(bit, SeqCst);
+        } else {
+            self.state().keys[at].fetch_and(!bit, SeqCst);
+        }
+    }
+
+    pub fn pressed(&self, key: u16) -> bool {
+        self.state().keys[usize::from(key / 32) % 8].load(SeqCst) & 1 << (key % 32) != 0
     }
 
     /// See [`TURN`].

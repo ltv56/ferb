@@ -143,10 +143,15 @@ unsafe extern "system" fn cursor(at: *mut POINT) -> BOOL {
     true.into()
 }
 
-/// The keyboard is not imitated: every key but the left button reads as up.
+/// The left button and the keys that the test holds read as down, and no key of the user ever does.
 extern "system" fn key(key: i32) -> i16 {
-    let left = key == i32::from(VK_LBUTTON.0);
-    let down = left && POINTER.get().is_some_and(|pointer| pointer.held() & LEFT != 0);
+    let down = POINTER.get().is_some_and(|pointer| {
+        if key == i32::from(VK_LBUTTON.0) {
+            pointer.held() & LEFT != 0
+        } else {
+            u16::try_from(key).is_ok_and(|key| key < 256 && pointer.pressed(key))
+        }
+    });
     if down { i16::MIN } else { 0 }
 }
 
