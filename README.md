@@ -40,6 +40,17 @@ ferb mouse up
 
 Windows runs only one drag at a time, so only one run has a button down at any moment. `down` waits for its turn, 30 s at most (`ferb mouse down <ms>` changes that), and then exits with 77. Runs can go on side by side otherwise.
 
+## Seeing what the app does
+
+```powershell
+ferb wait window "My app"              # until it is shown
+ferb wait pixel "My app" 10 10 008000  # until that pixel is that colour, or "changed"
+ferb wait line app.log "saved" 5000    # until a line holds these words
+ferb shot "My app" app.png             # a picture of that window alone
+```
+
+`wait` gives up after 10 s, or the time given in milliseconds, and exits with 1, saying what it saw last. A window is named by its title or its class, and places in it are counted from its top left corner. Only `wait line` works outside a run.
+
 ## What it cannot do yet
 
 - The mouse has its left button only: no wheel, no keys, no title bar, no cursor shape, no "the mouse left".

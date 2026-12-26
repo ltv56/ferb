@@ -1,0 +1,200 @@
+//! What the command line asks for.
+use std::time::Duration;
+
+use crate::mouse::Action;
+use crate::wait::{Until, Want};
+
+const TIMEOUT: Duration = Duration::from_secs(60);
+const MOVE_TIME: Duration = Duration::from_millis(100);
+/// How long `down` waits for the other runs that have a button down.
+const TURN_WAIT: Duration = Duration::from_secs(30);
+/// How long `wait` waits if not told otherwise.
+const EVENT_WAIT: Duration = Duration::from_secs(10);
+
+pub enum Order<'a> {
+    Run(Duration, &'a [String]),
+    Mouse(Action),
+    /// A window, and the file its picture goes into.
+    Shot(&'a str, &'a str),
+    Wait(Until, Duration),
+}
+
+pub fn read(args: &[String]) -> Result<Order<'_>, String> {
+    let (command, rest) = args.split_first().ok_or("what should it do?")?;
+    match command.as_str() {
+        "run" => read_run(rest),
+        "mouse" => read_mouse(rest).map(Order::Mouse),
+        "shot" => match rest {
+            [window, file] => Ok(Order::Shot(window, file)),
+            _ => Err("shot takes a window and a file".to_owned()),
+        },
+        "wait" => read_wait(rest),
+        _ => Err(format!("there is no command {command:?}")),
+    }
+}
+
+fn read_run(mut rest: &[String]) -> Result<Order<'_>, String> {
+    let mut timeout = TIMEOUT;
+    loop {
+        match rest {
+            [flag, seconds, more @ ..] if flag == "--timeout" => {
+                let seconds: u32 = seconds
+                    .parse()
+                    .map_err(|_| format!("{seconds:?} is no number of seconds"))?;
+                timeout = Duration::from_secs(seconds.into());
+                rest = more;
+            }
+            [flag, program @ ..] if flag == "--" && !program.is_empty() => {
+                return Ok(Order::Run(timeout, program));
+            }
+            _ => return Err("the program to run comes after --".to_owned()),
+        }
+    }
+}
+
+fn read_wait(words: &[String]) -> Result<Order<'_>, String> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let (until, time) = match words[..] {
+        ["window", window, ref time @ ..] => (Until::Window(window.to_owned()), time),
+        ["pixel", window, x, y, want, ref time @ ..] => {
+            let side = |word: &str| word.parse::<u32>().map_err(|_| format!("{word:?} is no pixel"));
+            let want = match want {
+                "changed" => Want::Change,
+                color => Want::Color(rgb(color)?),
+            };
+            (Until::Pixel(window.to_owned(), side(x)?, side(y)?, want), time)
+        }
+        ["line", file, text, ref time @ ..] => (Until::Line(file.into(), text.to_owned()), time),
+        _ => return Err("wait for a window, a pixel or a line".to_owned()),
+    };
+    if time.len() > 1 {
+        return Err("too much after the time to wait".to_owned());
+    }
+    let time = time
+        .first()
+        .map(|ms| millis(ms))
+        .transpose()?
+        .unwrap_or(EVENT_WAIT);
+    Ok(Order::Wait(until, time))
+}
+
+/// `rrggbb`, as on a web page.
+fn rgb(word: &str) -> Result<u32, String> {
+    let color = u32::from_str_radix(word, 16).ok().filter(|_| word.len() == 6);
+    color.ok_or_else(|| format!("{word:?} is no colour such as ff8000"))
+}
+
+fn millis(word: &str) -> Result<Duration, String> {
+    let ms: u32 = word
+        .parse()
+        .map_err(|_| format!("{word:?} is no number of milliseconds"))?;
+    Ok(Duration::from_millis(ms.into()))
+}
+
+fn read_mouse(words: &[String]) -> Result<Action, String> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let side = |word: &str| {
+        word.parse::<i16>()
+            .map_err(|_| format!("{word:?} is no place on a screen"))
+    };
+    match words[..] {
+        ["down"] => Ok(Action::Down { wait: TURN_WAIT }),
+        ["down", ms] => Ok(Action::Down { wait: millis(ms)? }),
+        ["up"] => Ok(Action::Up),
+        ["move", x, y, ref time @ ..] if time.len() <= 1 => {
+            let time = time
+                .first()
+                .map(|ms| millis(ms))
+                .transpose()?
+                .unwrap_or(MOVE_TIME);
+            Ok(Action::Move {
+                to: (side(x)?, side(y)?),
+                time,
+            })
+        }
+        _ => Err("the mouse can move <x> <y> [ms], go down or go up".to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    fn order(line: &str) -> Result<(u64, String), String> {
+        match read(&words(line))? {
+            Order::Run(timeout, program) => Ok((timeout.as_secs(), program.join(" "))),
+            _ => Err("not a run".to_owned()),
+        }
+    }
+
+    #[test]
+    fn the_mouse_moves_in_a_tenth_of_a_second_if_not_told_otherwise() {
+        let action = |line| match read(&words(line)) {
+            Ok(Order::Mouse(action)) => Some(action),
+            _ => None,
+        };
+        let moves = |to, ms| {
+            Some(Action::Move {
+                to,
+                time: Duration::from_millis(ms),
+            })
+        };
+        assert_eq!(action("mouse move 5 -6"), moves((5, -6), 100));
+        assert_eq!(action("mouse move 5 6 0"), moves((5, 6), 0));
+        let down = |ms| {
+            Some(Action::Down {
+                wait: Duration::from_millis(ms),
+            })
+        };
+        assert_eq!(action("mouse down"), down(30_000));
+        assert_eq!(action("mouse down 200"), down(200));
+        assert_eq!(action("mouse up"), Some(Action::Up));
+    }
+
+    #[test]
+    fn options_come_before_the_program_and_its_own_come_after() {
+        assert_eq!(order("run -- app"), Ok((60, "app".to_owned())));
+        assert_eq!(
+            order("run --timeout 5 -- app --timeout 9"),
+            Ok((5, "app --timeout 9".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_wrong_line_is_refused() {
+        for line in [
+            "",
+            "walk -- app",
+            "run",
+            "run --",
+            "run app",
+            "run --timeout -- app",
+            "run --timeout -1 -- app",
+            "mouse",
+            "mouse click",
+            "mouse down 1 2",
+            "mouse down now",
+            "shot",
+            "shot window",
+            "wait",
+            "wait window",
+            "wait window a 1 2",
+            "wait pixel a 1 2",
+            "wait pixel a -1 2 000000",
+            "wait pixel a 1 2 red",
+            "wait pixel a 1 2 1234567",
+            "wait line file",
+            "mouse move 1",
+            "mouse move a 1",
+            "mouse move 1 40000",
+            "mouse move 1 1 -5",
+            "mouse move 1 1 5 6",
+        ] {
+            assert!(read(&words(line)).is_err(), "{line}");
+        }
+    }
+}

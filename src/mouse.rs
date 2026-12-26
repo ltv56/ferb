@@ -3,19 +3,16 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use ferb::pointer::{LEFT, Pointer, VARIABLE};
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, POINT, WPARAM};
+use ferb::pointer::{LEFT, Pointer};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint, ScreenToClient};
-use windows::Win32::System::StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_NAME};
-use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GUITHREADINFO, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WindowFromPoint,
 };
 use windows::core::BOOL;
 
-use crate::Stop;
+use crate::{Stop, inside};
 
 /// One step of a move.
 const STEP: Duration = Duration::from_millis(10);
@@ -36,9 +33,7 @@ pub enum Action {
 
 /// Success means that the messages were sent, not that the app has acted on them.
 pub fn run(action: &Action) -> Result<(), Stop> {
-    let pointer = of_this_run()?;
-    // Places are real pixels, at any scale of the screen.
-    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let pointer = inside::run_pointer()?;
     match *action {
         Action::Move { to, time } => {
             let to = (to.0.into(), to.1.into());
@@ -75,33 +70,6 @@ fn take_turn(pointer: &Pointer, wait: Duration) -> Result<(), Stop> {
         sleep(Duration::from_millis(2));
     }
     Ok(())
-}
-
-/// The pointer of the run this process is in. Outside of one there is only the mouse of the user, and their windows.
-fn of_this_run() -> Result<Pointer, String> {
-    let refused = || "the mouse can only be used inside `ferb run`".to_owned();
-    let name = std::env::var(VARIABLE).map_err(|_| refused())?;
-    // The variable can leak to a process on the desktop of the user, and nothing may be sent to their windows.
-    if desktop_name().map_err(|error| error.message())? != name {
-        return Err(refused());
-    }
-    Pointer::open(&name).map_err(|error| format!("cannot reach the pointer of this run: {}", error.message()))
-}
-
-fn desktop_name() -> windows::core::Result<String> {
-    let mut name = [0u16; 256];
-    unsafe {
-        let desktop = GetThreadDesktop(GetCurrentThreadId())?;
-        let size = size_of_val(&name) as u32;
-        GetUserObjectInformationW(
-            HANDLE(desktop.0),
-            UOI_NAME,
-            Some(name.as_mut_ptr().cast()),
-            size,
-            None,
-        )?;
-    }
-    Ok(String::from_utf16_lossy(&name).trim_end_matches('\0').to_owned())
 }
 
 /// A hand could not put the pointer anywhere else, and Windows garbles such a place for an app that it scales.

@@ -6,8 +6,11 @@ use std::process::{Command, Stdio, exit};
 use std::thread::sleep;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR, ScreenToClient};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, EnumDisplayMonitors, FillRect, HDC, HMONITOR,
+    InvalidateRect, PAINTSTRUCT, ScreenToClient,
+};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetProcessDpiAwarenessContext,
@@ -18,8 +21,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
     GetPhysicalCursorPos, GetWindowRect, MSG, RegisterClassW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowPos, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WNDCLASSW, WNDPROC, WS_EX_TOPMOST, WS_POPUP,
-    WS_VISIBLE,
+    SetWindowPos, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSW, WNDPROC, WS_EX_TOPMOST,
+    WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{BOOL, w};
 
@@ -32,6 +35,7 @@ fn main() {
     match args.split_first() {
         Some((mode, commands)) if mode == "drive" => drive(commands),
         Some((mode, _)) if mode == "scaled" => scaled(),
+        Some((mode, commands)) if mode == "script" => script(commands),
         mode => {
             let own = ferb::use_test_pointer().unwrap();
             // By hand it would open on the desktop of the user, and stay there.
@@ -101,6 +105,19 @@ fn drive(commands: &[String]) {
     }
 }
 
+/// Runs these commands of the tool on the pad, one after the other. The words of each are parted by `|`.
+fn script(commands: &[String]) {
+    let mut said = start(&[]).skip(1);
+    said.next().unwrap();
+    for command in commands {
+        let tool = std::env::var("FERB").unwrap();
+        let status = Command::new(tool).args(command.split('|')).status().unwrap();
+        if !status.success() {
+            exit(status.code().unwrap());
+        }
+    }
+}
+
 /// Puts a pad that is not DPI aware on a scaled monitor, and the pointer into its middle.
 fn scaled() {
     be_aware();
@@ -166,6 +183,26 @@ extern "system" fn compare(window: HWND, message: u32, wparam: WPARAM, lparam: L
 }
 
 thread_local!(static MOVES: Cell<u32> = const { Cell::new(0) });
+thread_local!(static COLOR: Cell<u32> = const { Cell::new(GREEN) });
+/// As Windows writes colours: 0x00BBGGRR.
+const GREEN: u32 = 0x0000_8000;
+const RED: u32 = 0x0000_00ff;
+
+fn turn(window: HWND, color: u32) {
+    COLOR.set(color);
+    let _ = unsafe { InvalidateRect(Some(window), None, false) };
+}
+
+fn paint(window: HWND) {
+    let mut paint = PAINTSTRUCT::default();
+    unsafe {
+        let canvas = BeginPaint(window, &mut paint);
+        let brush = CreateSolidBrush(COLORREF(COLOR.get()));
+        FillRect(canvas, &paint.rcPaint, brush);
+        let _ = DeleteObject(brush.into());
+        let _ = EndPaint(window, &paint);
+    }
+}
 
 extern "system" fn feel(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let (x, y) = (lparam.0 as i16, (lparam.0 >> 16) as i16);
@@ -186,11 +223,14 @@ extern "system" fn feel(window: HWND, message: u32, wparam: WPARAM, lparam: LPAR
             MOVES.set(moves);
             println!("move {x} {y} | {asked} | {moves} moves");
         }
+        WM_PAINT => paint(window),
         WM_LBUTTONDOWN => {
+            turn(window, RED);
             unsafe { SetCapture(window) };
             println!("down {x} {y} | {asked}");
         }
         WM_LBUTTONUP => {
+            turn(window, GREEN);
             unsafe { ReleaseCapture() }.unwrap();
             println!("up {x} {y} | {asked}");
         }
