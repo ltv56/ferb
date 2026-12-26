@@ -46,7 +46,7 @@ pub fn run(window: &str, exe: &str, sources: Option<&str>) -> Result<(), Stop> {
     Ok(())
 }
 
-fn image_of(process: u32) -> windows::core::Result<PathBuf> {
+pub fn image_of(process: u32) -> windows::core::Result<PathBuf> {
     let mut name = [0u16; 1024];
     let mut length = name.len() as u32;
     unsafe {

@@ -38,6 +38,8 @@ pub enum Order<'a> {
     Clean(&'a [String], u64),
     /// Folders to remove.
     Delete(&'a [String]),
+    /// Ports and files.
+    Who(&'a [String]),
 }
 
 pub fn read(args: &[String]) -> Result<Order<'_>, String> {
@@ -57,6 +59,7 @@ pub fn read(args: &[String]) -> Result<Order<'_>, String> {
         },
         "doctor" if rest.is_empty() => Ok(Order::Doctor),
         "build" => read_build(rest),
+        "who" if !rest.is_empty() => Ok(Order::Who(rest)),
         "clean" => match rest {
             [flag, folders @ ..] if flag == "--delete" && !folders.is_empty() => Ok(Order::Delete(folders)),
             [flag, days, folders @ ..] if flag == "--older" && !folders.is_empty() => {
@@ -281,6 +284,7 @@ mod tests {
             "drop file 1",
             "drop file 1 a",
             "doctor now",
+            "who",
             "clean",
             "clean --delete",
             "clean --older soon .",
