@@ -1,7 +1,9 @@
 mod check;
 mod command_line;
+mod doctor;
 mod drop_file;
 mod inside;
+mod machine;
 mod mouse;
 mod order;
 mod report;
@@ -25,6 +27,7 @@ const USAGE: &str = "usage: ferb run [--timeout <seconds>] [--report <folder>] -
        ferb wait line <file> <text> [ms]
        ferb check <window> <exe> [source folder]
        ferb drop <file> <x> <y>
+       ferb doctor
 
 run: runs the program on a desktop that nobody sees, and stops all that it started.
 Its exit code says how the test went: 0 it passed, 77 it could not tell, anything else it failed.
@@ -40,7 +43,8 @@ shot, wait window, wait pixel: only inside a run. A window is named by its title
 from its top left corner. wait gives up after 10 s, or the time given, and exits with 1.
 
 check: only inside a run. Exits with 77 if the window is not of that program, or if the program is older than a file
-under the source folder. drop: only inside a run. Drags the file to that place, and exits with 1 if it is not taken.";
+under the source folder. drop: only inside a run. Drags the file to that place, and exits with 1 if it is not taken.
+doctor: says what on this PC could spoil a test.";
 
 /// What a test answers when it could not check anything. Other test runners use this number too.
 const NOT_COUNTED: u32 = 77;
@@ -85,6 +89,10 @@ fn main() -> ExitCode {
         Ok(Order::Wait(until, time)) => wait::run(&until, time),
         Ok(Order::Check(window, exe, sources)) => check::run(window, exe, sources),
         Ok(Order::Drop(file, to)) => drop_file::run(file, to),
+        Ok(Order::Doctor) => {
+            doctor::run();
+            Ok(())
+        }
         Err(wrong) => Err(format!("{wrong}\n\n{USAGE}").into()),
     };
     let (code, why) = done.map_or_else(|stop| (stop.code, stop.why), |()| (0, String::new()));

@@ -15,6 +15,14 @@ The test, and every app it starts, runs on a desktop that Windows never shows. I
 | anything else, or its time is up | `FAIL` | 1 |
 | it did not run at all | an error | 2 |
 
+## The PC itself
+
+```powershell
+ferb doctor
+```
+
+It prints one line for each thing that can spoil a test: an anti-cheat that runs, Defender, memory and disk left, a screen that is off or locked, and the scale of each monitor. It only reads, and needs no administrator.
+
 ## A report
 
 ```powershell

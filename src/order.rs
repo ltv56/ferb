@@ -27,6 +27,7 @@ pub enum Order<'a> {
     Check(&'a str, &'a str, Option<&'a str>),
     /// A file, and where to drop it.
     Drop(&'a str, (i16, i16)),
+    Doctor,
 }
 
 pub fn read(args: &[String]) -> Result<Order<'_>, String> {
@@ -44,6 +45,7 @@ pub fn read(args: &[String]) -> Result<Order<'_>, String> {
             [window, exe, sources] => Ok(Order::Check(window, exe, Some(sources))),
             _ => Err("check takes a window, a program and maybe a source folder".to_owned()),
         },
+        "doctor" if rest.is_empty() => Ok(Order::Doctor),
         "drop" => match rest {
             [file, x, y] => Ok(Order::Drop(file, (side(x)?, side(y)?))),
             _ => Err("drop takes a file, x and y".to_owned()),
@@ -221,6 +223,7 @@ mod tests {
             "check a b c d",
             "drop file 1",
             "drop file 1 a",
+            "doctor now",
             "mouse move 1",
             "mouse move a 1",
             "mouse move 1 40000",
