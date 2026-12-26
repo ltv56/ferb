@@ -36,6 +36,7 @@ ferb answers with 0, 77 or 1 for that, and with 2 when the program did not run a
 
 mouse: only inside a run. Moves a pointer that only the apps under test see, and its left button. Only one run at a
 time has a button down, so `down` waits up to 30 s for its turn, or the time given, and then exits with 77.
+After a drag, `up` waits until it has been taken, and exits with 77 if that takes more than 10 s.
 0 means that the news was sent, if there was a window to send it to, not that the app acted on it.
 Wait for what it does.
 

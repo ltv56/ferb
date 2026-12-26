@@ -52,9 +52,11 @@ ferb mouse move 600 120 300  # in 300 ms
 ferb mouse up
 ```
 
-`use_test_pointer` rewrites six functions of user32 in its own process and in no other. Leave it out of the build you release. Four are for the mouse. The other two are `RegisterHotKey` and `UnregisterHotKey`: all desktops share one list of hotkeys, so an app under test would take yours. It is told that it has them, and takes none. Exit code 0 of `ferb mouse` means that a window was sent the news, not that the app acted on it, so a test waits for what the app does.
+`use_test_pointer` changes its own process and no other. Leave it out of the build you release. It rewrites six functions of user32: four for the mouse, and `RegisterHotKey` and `UnregisterHotKey`, because all desktops share one list of hotkeys and an app under test would take yours. It is told that it has them, and takes none. It also steps in where `ole32` reads its messages, to put the place of the pointer into them: that is where a drag looks. Exit code 0 of `ferb mouse` means that a window was sent the news, not that the app acted on it, so a test waits for what the app does.
 
-Windows runs only one drag at a time, so only one run has a button down at any moment. `down` waits for its turn, 30 s at most (`ferb mouse down <ms>` changes that), and then exits with 77. Runs can go on side by side otherwise.
+Windows runs only one drag at a time, so only one run has a button down at any moment. `down` waits for its turn, 30 s at most (`ferb mouse down <ms>` changes that), and then exits with 77. Runs can go on side by side otherwise. While `down` waits, the app sees the pointer resting where it is, so what hovering does there may happen first: a test should look at what the app shows, not count on the time.
+
+After a drag, `up` comes back once the app under the pointer has taken what was dropped, or 77 if it has not after 10 s.
 
 ## Seeing what the app does
 

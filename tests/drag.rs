@@ -26,11 +26,15 @@ fn file(name: &str) -> String {
 }
 
 fn drag(file: &str) -> Command {
+    scripted("drive", file)
+}
+
+fn scripted(script: &str, file: &str) -> Command {
     let mut command = tool();
     command
         .args(["run", "--timeout", "40", "--"])
         .arg(example("drag"))
-        .arg("drive")
+        .arg(script)
         .arg(file);
     command
 }
@@ -47,6 +51,22 @@ fn assert_arrived(output: &Output, file: &str) {
 fn a_file_is_dragged_from_one_app_into_another() {
     let file = file("one");
     assert_arrived(&drag(&file).output().unwrap(), &file);
+    std::fs::remove_file(file).unwrap();
+}
+
+/// With a hand on the mouse, an app that was busy is told afterwards what happened, with the button as it was then.
+/// `up` comes back once the drag is over, so that the test can move on, and another run can drag.
+#[test]
+fn up_waits_for_apps_that_are_slow_to_take_a_drag() {
+    let file = file("past");
+    let output = scripted("past", &file).output().unwrap();
+    assert_arrived(&output, &file);
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        said.contains("the drop was done when up returned: true"),
+        "{said}"
+    );
+    std::fs::remove_file(format!("{file}.taken")).unwrap();
     std::fs::remove_file(file).unwrap();
 }
 

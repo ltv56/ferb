@@ -4,13 +4,17 @@
 use std::ffi::c_void;
 use std::io;
 
-use windows::Win32::Foundation::{FARPROC, HWND, POINT};
+use windows::Win32::Foundation::{FARPROC, HMODULE, HWND, POINT};
 use windows::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-use windows::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, PAGE_PROTECTION_FLAGS, VirtualProtect};
+use windows::Win32::System::Memory::{
+    MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READWRITE, PAGE_PROTECTION_FLAGS, PAGE_READONLY,
+    PAGE_READWRITE, PAGE_WRITECOPY, VirtualProtect, VirtualQuery,
+};
 use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::HiDpi::PhysicalToLogicalPointForPerMonitorDPI;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON;
+use windows::Win32::UI::WindowsAndMessaging::MSG;
 use windows::core::{BOOL, PCSTR, s, w};
 
 use crate::pointer::{LEFT, Pointer};
@@ -42,6 +46,72 @@ pub fn install(pointer: Pointer) -> io::Result<()> {
     ];
     for (function, to) in found {
         unsafe { jump(function, to) }?;
+    }
+    let real = find(s!("PeekMessageW"))?;
+    // SAFETY: that is the type of PeekMessageW.
+    let _ = PEEK.set(unsafe { std::mem::transmute::<*mut u8, Peek>(real) });
+    reroute(
+        unsafe { LoadLibraryW(w!("ole32.dll")) }?,
+        real as usize,
+        peek as *const () as usize,
+    )
+}
+
+type Peek = unsafe extern "system" fn(*mut MSG, HWND, u32, u32, u32) -> BOOL;
+static PEEK: std::sync::OnceLock<Peek> = std::sync::OnceLock::new();
+
+/// OLE takes the place of a drag from `MSG.pt`. Windows fills that in from its cursor, which the desktop of a run does
+/// not have, so a message that an app posts to its own drag would say 0, 0 and the drag would be over nothing.
+unsafe extern "system" fn peek(message: *mut MSG, window: HWND, from: u32, to: u32, remove: u32) -> BOOL {
+    let Some(real) = PEEK.get() else {
+        return false.into();
+    };
+    let got = unsafe { real(message, window, from, to, remove) };
+    if got.as_bool()
+        && let Some(message) = unsafe { message.as_mut() }
+    {
+        let _ = unsafe { cursor(&mut message.pt) };
+    }
+    got
+}
+
+/// Makes every place in `module` that holds the address `from` hold `to`: its way to a function of another module.
+fn reroute(module: HMODULE, from: usize, to: usize) -> io::Result<()> {
+    let base = module.0 as usize;
+    // The headers of the module say how large it is in memory.
+    let read = |at: usize| unsafe { ((base + at) as *const u32).read_unaligned() } as usize;
+    let end = base + read(read(0x3C) + 24 + 56);
+    let (mut at, mut found) = (base, false);
+    while at < end {
+        let mut region = MEMORY_BASIC_INFORMATION::default();
+        if unsafe { VirtualQuery(Some(at as *const c_void), &mut region, size_of_val(&region)) } == 0 {
+            break;
+        }
+        let start = region.BaseAddress as usize;
+        at = start + region.RegionSize;
+        let data = [PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY].contains(&region.Protect);
+        if region.State != MEM_COMMIT || !data {
+            continue;
+        }
+        for slot in (start..at.min(end)).step_by(size_of::<usize>()) {
+            let slot = slot as *mut usize;
+            let value = unsafe { slot.read() };
+            // Ours is there already after a second call.
+            found |= value == from || value == to;
+            if value == from {
+                let mut old = PAGE_PROTECTION_FLAGS::default();
+                unsafe {
+                    VirtualProtect(slot.cast(), size_of::<usize>(), PAGE_READWRITE, &mut old)?;
+                    slot.write(to);
+                    VirtualProtect(slot.cast(), size_of::<usize>(), old, &mut old)?;
+                }
+            }
+        }
+    }
+    if !found {
+        return Err(io::Error::other(
+            "cannot find how OLE reads its messages on this Windows",
+        ));
     }
     Ok(())
 }

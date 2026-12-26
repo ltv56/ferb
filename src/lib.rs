@@ -12,8 +12,9 @@ use std::io;
 ///
 /// Call it first in `main`, before other threads start, and only in a test build: it rewrites the start of
 /// `GetCursorPos`, `GetPhysicalCursorPos`, `GetAsyncKeyState`, `GetKeyState`, `RegisterHotKey` and
-/// `UnregisterHotKey` in this process. No other process is touched. A process that the app starts has to call it as
-/// well. The keyboard is not imitated: `GetAsyncKeyState` and `GetKeyState` then say that every key but the left
+/// `UnregisterHotKey` in this process, and it sends the calls that `ole32` makes to `PeekMessageW` through one of its
+/// own, which puts the place of the pointer into each message. No other process is touched. A process that the app
+/// starts has to call it as well. The keyboard is not imitated: `GetAsyncKeyState` and `GetKeyState` then say that every key but the left
 /// button is up.
 ///
 /// The app is told that it has the hotkeys it asks for, and takes none: all desktops share one list of them, so it

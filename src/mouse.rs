@@ -7,14 +7,17 @@ use ferb::pointer::{LEFT, Pointer};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint, ScreenToClient};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GUITHREADINFO, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WindowFromPoint,
+    EnumWindows, GUITHREADINFO, GetClassNameW, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW,
+    SMTO_NORMAL, SendMessageTimeoutW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WindowFromPoint,
 };
 use windows::core::BOOL;
 
 use crate::{Stop, inside};
 
 /// One step of a move.
+/// How long `up` waits for a drag to end.
+const DRAG_WAIT: Duration = Duration::from_secs(10);
+const SETTLE: Duration = Duration::from_millis(20);
 const STEP: Duration = Duration::from_millis(10);
 
 #[derive(Debug, PartialEq)]
@@ -50,13 +53,57 @@ pub fn run(action: &Action) -> Result<(), Stop> {
             Ok(post(window, WM_LBUTTONDOWN, &pointer)?)
         }
         Action::Up => {
+            // Asked before the button goes up, as OLE may be quick to let go.
+            let dragging = dragging();
             pointer.hold(0);
             // Let go over nothing, nobody is told.
             let told = target(pointer.at()).map_or(Ok(()), |window| post(window, WM_LBUTTONUP, &pointer));
+            // An app that does not answer takes the news later. Until it has, a move would change where a dragged
+            // thing lands, and no other run could start a drag.
+            if dragging && !drag_ends_within(DRAG_WAIT, pointer.at()) {
+                return Err(Stop::not_counted(
+                    "the drag goes on: an app under it does not answer",
+                ));
+            }
             pointer.end_turn();
             Ok(told?)
         }
     }
+}
+
+/// OLE holds the mouse with a window of its own for as long as a drag goes on.
+fn dragging() -> bool {
+    captured().is_some_and(|window| {
+        let mut name = [0u16; 32];
+        let length = unsafe { GetClassNameW(window, &mut name) };
+        String::from_utf16_lossy(&name[..length as usize]) == "CLIPBRDWNDCLASS"
+    })
+}
+
+/// OLE lets go of the mouse before the app under the pointer has taken what was dropped, so that one is asked too:
+/// it answers once it is done.
+fn drag_ends_within(wait: Duration, (x, y): (i32, i32)) -> bool {
+    let end = Instant::now() + wait;
+    while dragging() {
+        if Instant::now() > end {
+            return false;
+        }
+        sleep(Duration::from_millis(2));
+    }
+    // A moment for OLE to tell the app, and after its answer one for the drag to return.
+    sleep(SETTLE);
+    let window = unsafe { WindowFromPoint(POINT { x, y }) };
+    if !window.is_invalid() {
+        let left = end.saturating_duration_since(Instant::now()).as_millis() as u32;
+        let (none, zero) = (WPARAM(0), LPARAM(0));
+        let answer =
+            unsafe { SendMessageTimeoutW(window, WM_NULL, none, zero, SMTO_NORMAL, left.max(1), None) };
+        if answer.0 == 0 {
+            return false;
+        }
+        sleep(SETTLE);
+    }
+    true
 }
 
 pub fn take_turn(pointer: &Pointer, wait: Duration) -> Result<(), Stop> {
