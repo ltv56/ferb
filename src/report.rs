@@ -21,6 +21,42 @@ use crate::shot::Picture;
 const VARIABLE: &str = "FERB_REPORT";
 const STEPS: &str = "steps.jsonl";
 
+fn remove_ours(folder: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(folder)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        let ours = ["result.json", "output.log", STEPS].contains(&name.as_str())
+            || (name.starts_with("window-") && name.ends_with(".png"));
+        if ours {
+            std::fs::remove_file(folder.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes what an earlier report wrote here, and in the folders that one with `--repeat` made.
+pub fn clear(folder: &Path) -> std::io::Result<()> {
+    remove_ours(folder)?;
+    for number in 1.. {
+        let one = folder.join(number.to_string());
+        if !one.join("output.log").is_file() && !one.join("result.json").is_file() {
+            break;
+        }
+        remove_ours(&one)?;
+        // It stays if something else is in it.
+        let _ = std::fs::remove_dir(&one);
+    }
+    Ok(())
+}
+
+/// Texts as the inside of a JSON list.
+pub fn list(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|item| quoted(item))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 pub struct Report {
     folder: PathBuf,
     log: Arc<Mutex<File>>,
@@ -34,14 +70,7 @@ impl Report {
     pub fn begin(folder: &Path) -> std::io::Result<Self> {
         std::fs::create_dir_all(folder)?;
         let folder = std::path::absolute(folder)?;
-        for entry in std::fs::read_dir(&folder)? {
-            let name = entry?.file_name().to_string_lossy().into_owned();
-            let ours = ["result.json", "output.log", STEPS].contains(&name.as_str())
-                || (name.starts_with("window-") && name.ends_with(".png"));
-            if ours {
-                std::fs::remove_file(folder.join(name))?;
-            }
-        }
+        clear(&folder)?;
         let log = Arc::new(Mutex::new(File::create(folder.join("output.log"))?));
         // SAFETY: on Windows a variable may be changed with any number of threads.
         unsafe { std::env::set_var(VARIABLE, &folder) };
@@ -97,13 +126,6 @@ impl Report {
             let _ = copied.recv_timeout(by.saturating_duration_since(Instant::now()));
         }
         let steps = std::fs::read_to_string(self.folder.join(STEPS)).unwrap_or_default();
-        let list = |items: &[String]| {
-            items
-                .iter()
-                .map(|item| quoted(item))
-                .collect::<Vec<_>>()
-                .join(",")
-        };
         let json = format!(
             "{{\"outcome\":{},\"why\":{},\"exit\":{},\"seconds\":{:.1},\"started\":{},\"commit\":{},\
              \"program\":[{}],\"pictures\":[{}],\"steps\":[{}]}}\n",
@@ -196,14 +218,14 @@ fn commit() -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-fn now() -> u128 {
+pub fn now() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis())
 }
 
 /// As a string of JSON.
-fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     let mut quoted = String::from('"');
     for letter in text.chars() {
         match letter {

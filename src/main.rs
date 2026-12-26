@@ -10,6 +10,7 @@ mod measure;
 mod mouse;
 mod order;
 mod queue;
+mod repeat;
 mod report;
 mod run;
 mod shot;
@@ -25,7 +26,7 @@ use queue::Needs;
 use report::{Ending, Report};
 use run::End;
 
-const USAGE: &str = "usage: ferb run [--timeout <seconds>] [--report <folder>] -- <program> [arguments]
+const USAGE: &str = "usage: ferb run [--timeout <seconds>] [--report <folder>] [--repeat <times>] [--expect-fail] -- <program> [arguments]
        ferb mouse move <x> <y> [ms] | down [ms] | up
        ferb shot <window> <file.png>
        ferb wait window <window> [ms]
@@ -65,6 +66,8 @@ it was asked. --save adds the numbers to a file. leak: runs the command this man
 the app grows all along. compare: fails if a number in the new samples is above all of the old ones; each file needs
 5 samples. With the screen off or locked, nothing is measured, and the exit code is 77.
 diff: exits with 1 if the two pictures differ, and says where. --save writes that part of both, side by side.
+--repeat runs it that often and fails if it failed once. --expect-fail is for an app you broke on purpose: the run
+passes only if the test fails.
 who: says which programs listen on a port, or have a file open or run it. It stops none of them.
 build: runs one heavy command at a time on this PC, when 3 GB of memory and 5 GB of disk are free for it, or those
 given. It waits up to an hour, then exits with 77. It sets CARGO_BUILD_JOBS by the memory there is, unless you have,
@@ -149,6 +152,15 @@ fn build(needs: &Needs, program: &[String]) -> ExitCode {
 }
 
 fn test(options: &RunOptions, program: &[String]) -> ExitCode {
+    if options.repeat > 1 {
+        return repeat::repeat(options, program).map_or_else(
+            |wrong| {
+                eprintln!("{wrong}");
+                ExitCode::from(2)
+            },
+            ExitCode::from,
+        );
+    }
     match run_test(options, program) {
         Ok(end) => {
             let why = if end.why.is_empty() {
@@ -192,6 +204,14 @@ fn run_test(options: &RunOptions, program: &[String]) -> Result<Ending, String> 
             format!("still running after {} s", options.timeout.as_secs()),
             1,
         ),
+    };
+    let (outcome, why, exit) = match exit {
+        0 if options.expect_fail => {
+            let why = "it passed, though the app was broken on purpose: it does not check what was broken";
+            ("FAIL", why.to_owned(), 1)
+        }
+        1 if options.expect_fail => ("PASS", format!("caught: {why}"), 0),
+        _ => (outcome, why, exit),
     };
     let ending = Ending {
         outcome,

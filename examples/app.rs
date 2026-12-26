@@ -40,6 +40,22 @@ fn main() {
             sleep(Duration::from_millis(args[2].parse().unwrap()));
             stamp("end");
         }
+        // Passes the 1st, 3rd and 5th time, and fails in between: each time adds a line to the file.
+        Some("every-other") => {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&args[1])
+                .unwrap();
+            writeln!(file, "again").unwrap();
+            exit(i32::from(
+                std::fs::read_to_string(&args[1])
+                    .unwrap()
+                    .lines()
+                    .count()
+                    .is_multiple_of(2),
+            ));
+        }
         Some("leave-one") => {
             let left = Command::new(std::env::current_exe().unwrap())
                 .arg("sleep")

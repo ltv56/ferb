@@ -23,6 +23,10 @@ pub struct RunOptions<'a> {
     pub timeout: Duration,
     /// The folder for the report, if one is wanted.
     pub report: Option<&'a str>,
+    /// How many times to run it.
+    pub repeat: u32,
+    /// The app was broken on purpose, so the test has to fail.
+    pub expect_fail: bool,
 }
 
 pub enum Order<'a> {
@@ -106,9 +110,20 @@ fn read_run(mut rest: &[String]) -> Result<Order<'_>, String> {
     let mut options = RunOptions {
         timeout: TIMEOUT,
         report: None,
+        repeat: 1,
+        expect_fail: false,
     };
     loop {
         match rest {
+            [flag, more @ ..] if flag == "--expect-fail" => {
+                options.expect_fail = true;
+                rest = more;
+            }
+            [flag, times, more @ ..] if flag == "--repeat" => {
+                let number = times.parse().ok().filter(|number| (1..=10_000).contains(number));
+                options.repeat = number.ok_or_else(|| format!("{times:?} is not 1 to 10000 times"))?;
+                rest = more;
+            }
             [flag, seconds, more @ ..] if flag == "--timeout" => {
                 let seconds: u32 = seconds
                     .parse()
@@ -368,6 +383,9 @@ mod tests {
             "compare a",
             "diff a",
             "diff a b --save",
+            "run --repeat 0 -- x",
+            "run --repeat many -- x",
+            "run --expect-fail x",
             "clean",
             "clean --delete",
             "clean --older soon .",

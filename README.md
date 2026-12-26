@@ -73,6 +73,17 @@ ferb who D:\app\target\debug\app.exe   # which programs run it or have it open
 
 It names each program by its process number and file, and stops none of them. If a file is open but Windows does not say by what, the answer is 77, not "nobody". Only TCP ports that something listens on are looked at.
 
+## Tests that cannot be trusted
+
+```powershell
+ferb run --repeat 20 -- python test.py      # does it pass every time?
+ferb run --expect-fail -- python test.py    # with an app you broke on purpose: does it notice?
+```
+
+`--repeat` runs the test again and again, each time on a fresh desktop, and says how often it passed. It fails if it failed once. With `--report`, each time has a folder of its own, `1`, `2` and so on.
+
+`--expect-fail` turns the result round: a test that fails on the broken app passes, and a test that passes on it fails, as it does not check what you broke. A run that hangs or crashes counts as failed, so run the test on the good app first: one that fails on both proves nothing.
+
 ## The PC itself
 
 ```powershell
