@@ -1,13 +1,14 @@
 //! The picture of one window, also of one that no screen shows.
 
-use windows::Win32::Foundation::{GENERIC_WRITE, HWND, RECT};
+use windows::Win32::Foundation::{E_OUTOFMEMORY, GENERIC_READ, GENERIC_WRITE, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
     DeleteObject, SelectObject,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA, IWICImagingFactory,
-    WICBitmapEncoderNoCache,
+    WICBitmapDitherTypeNone, WICBitmapEncoderNoCache, WICBitmapPaletteTypeCustom,
+    WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::System::Com::{
@@ -20,6 +21,16 @@ use crate::{Stop, inside};
 
 /// Also draws what the window has handed to the graphics card. Not named in the headers for programs.
 const WHOLE: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(2);
+/// A file that claims to be larger than any screen is not read into memory.
+const MOST_PIXELS: u64 = 1 << 26;
+
+fn imaging() -> Result<IWICImagingFactory> {
+    unsafe {
+        // It may have been done already, which is as good.
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+    }
+}
 
 pub struct Picture {
     pub width: u32,
@@ -84,12 +95,40 @@ impl Picture {
         Some(red << 16 | green << 8 | blue)
     }
 
+    /// Reads a PNG, or any other picture that Windows knows.
+    pub fn open(file: &str) -> Result<Self> {
+        unsafe {
+            let wic = imaging()?;
+            let file = HSTRING::from(file);
+            let decoder =
+                wic.CreateDecoderFromFilename(&file, None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+            let converter = wic.CreateFormatConverter()?;
+            converter.Initialize(
+                &decoder.GetFrame(0)?,
+                &GUID_WICPixelFormat32bppBGRA,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeCustom,
+            )?;
+            let (mut width, mut height) = (0, 0);
+            converter.GetSize(&mut width, &mut height)?;
+            if u64::from(width) * u64::from(height) > MOST_PIXELS {
+                return Err(E_OUTOFMEMORY.into());
+            }
+            let mut pixels = vec![0; width as usize * height as usize * 4];
+            converter.CopyPixels(std::ptr::null(), width * 4, &mut pixels)?;
+            Ok(Self {
+                width,
+                height,
+                pixels,
+            })
+        }
+    }
+
     pub fn save(&self, file: &str) -> Result<()> {
         unsafe {
-            // It may have been done already, which is as good.
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let wic: IWICImagingFactory =
-                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let wic = imaging()?;
             let stream = wic.CreateStream()?;
             stream.InitializeFromFilename(&HSTRING::from(file), GENERIC_WRITE.0)?;
             let encoder = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;

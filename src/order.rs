@@ -50,6 +50,8 @@ pub enum Order<'a> {
     Leak(&'a str, usize, u64, &'a [String]),
     /// Samples of the old, and of the new.
     Compare(&'a str, &'a str),
+    /// The picture before, the one after, and where to put the part that changed.
+    Diff(&'a str, &'a str, Option<&'a str>),
 }
 
 pub fn read(args: &[String]) -> Result<Order<'_>, String> {
@@ -72,6 +74,11 @@ pub fn read(args: &[String]) -> Result<Order<'_>, String> {
         "who" if !rest.is_empty() => Ok(Order::Who(rest)),
         "measure" => read_measure(rest),
         "leak" => read_leak(rest),
+        "diff" => match rest {
+            [before, after] => Ok(Order::Diff(before, after, None)),
+            [before, after, flag, file] if flag == "--save" => Ok(Order::Diff(before, after, Some(file))),
+            _ => Err("diff takes two pictures, and after --save a file for the part that changed".to_owned()),
+        },
         "compare" => match rest {
             [old, new] => Ok(Order::Compare(old, new)),
             _ => Err("compare takes two files: the old samples and the new".to_owned()),
@@ -359,6 +366,8 @@ mod tests {
             "leak x 8 --",
             "leak x 8 --within some -- cmd",
             "compare a",
+            "diff a",
+            "diff a b --save",
             "clean",
             "clean --delete",
             "clean --older soon .",

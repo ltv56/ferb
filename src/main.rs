@@ -1,6 +1,7 @@
 mod check;
 mod clean;
 mod command_line;
+mod diff;
 mod doctor;
 mod drop_file;
 mod inside;
@@ -36,6 +37,7 @@ const USAGE: &str = "usage: ferb run [--timeout <seconds>] [--report <folder>] -
        ferb measure <window> [--for <seconds>] [--save <file>]
        ferb leak <window> <times> [--within <KB>] -- <command> [arguments]
        ferb compare <old samples> <new samples>
+       ferb diff <picture before> <picture after> [--save <file.png>]
        ferb clean [--older <days>] <folder>... | --delete <folder>...
        ferb who <port or file>...
        ferb build [--memory <GB>] [--disk <GB>] [--wait <seconds>] [--timeout <seconds>] -- <command> [arguments]
@@ -62,6 +64,7 @@ measure: inside a run, the private memory of the app and the CPU it takes over 3
 it was asked. --save adds the numbers to a file. leak: runs the command this many times, and fails if the memory of
 the app grows all along. compare: fails if a number in the new samples is above all of the old ones; each file needs
 5 samples. With the screen off or locked, nothing is measured, and the exit code is 77.
+diff: exits with 1 if the two pictures differ, and says where. --save writes that part of both, side by side.
 who: says which programs listen on a port, or have a file open or run it. It stops none of them.
 build: runs one heavy command at a time on this PC, when 3 GB of memory and 5 GB of disk are free for it, or those
 given. It waits up to an hour, then exits with 77. It sets CARGO_BUILD_JOBS by the memory there is, unless you have,
@@ -117,6 +120,7 @@ fn main() -> ExitCode {
         Ok(Order::Measure(window, time, file)) => measure::run(window, time, file),
         Ok(Order::Leak(window, times, within, command)) => measure::leak(window, times, within, command),
         Ok(Order::Compare(old, new)) => measure::compare(old, new),
+        Ok(Order::Diff(before, after, save)) => diff::run(before, after, save),
         Ok(Order::Doctor) => {
             doctor::run();
             Ok(())

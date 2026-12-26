@@ -26,6 +26,16 @@ Only one `ferb build` on the PC runs at a time, whatever the project or terminal
 
 It ends with the exit code of the command, and stops what the command left running. A command still running after an hour is stopped (`--timeout`). There is no service: when nothing builds, nothing runs.
 
+## What changed on screen
+
+```powershell
+ferb shot "My window" before.png
+ferb shot "My window" after.png
+ferb diff before.png after.png --save changed.png
+```
+
+`diff` exits with 0 if the two are the same, and with 1 if not. It says how many pixels differ, in which rectangle, and how much at most. `changed.png` is that rectangle of both pictures side by side, the old one on the left, so that whoever looks reads a few lines of pixels and not two whole windows.
+
 ## What it costs
 
 Inside a run, once the app shows its window:
