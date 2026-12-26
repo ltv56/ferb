@@ -1,4 +1,4 @@
-//! `ferb type` and `ferb key`: keys for the app of a run, never for the user.
+//! `ferb type`, `ferb key` and `ferb mouse wheel`: keys and the wheel for the app of a run, never for the user.
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -103,4 +103,17 @@ fn what_is_no_key_is_refused() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn the_wheel_turns_over_the_window_under_the_pointer() {
+    let output = run("pad", &["drive", "move 60 70 0", "wheel -3", "wheel 1 across"]);
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(said.contains("wheel -360 at 60 70"), "{said}");
+    assert!(said.contains("wheel across 120 at 60 70"), "{said}");
 }

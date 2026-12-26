@@ -30,6 +30,7 @@ use run::End;
 
 const USAGE: &str = "usage: ferb run [--timeout <seconds>] [--report <folder>] [--repeat <times>] [--expect-fail] -- <program> [arguments]
        ferb mouse move <x> <y> [ms] | down [ms] | up
+       ferb mouse wheel <notches> [across]
        ferb type <window> <text>
        ferb key <window> <key such as enter or ctrl+s>
        ferb shot <window> <file.png>
@@ -74,7 +75,7 @@ diff: exits with 1 if the two pictures differ, and says where. --save writes tha
 --repeat runs it that often and fails if it failed once. --expect-fail is for an app you broke on purpose: the run
 passes only if the test fails.
 page: puts the reports of these folders on one page, what failed first.
-type, key: inside a run, posted to the app as the keyboard would post them. Keys go to
+type, key, mouse wheel: inside a run, posted to the app as the keyboard and the wheel would post them. Keys go to
 what has the focus in the window. Success means that they were sent.
 who: says which programs listen on a port, or have a file open or run it. It stops none of them.
 build: runs one heavy command at a time on this PC, when 3 GB of memory and 5 GB of disk are free for it, or those

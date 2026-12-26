@@ -299,6 +299,16 @@ fn read_mouse(words: &[String]) -> Result<Action, String> {
         ["down"] => Ok(Action::Down { wait: TURN_WAIT }),
         ["down", ms] => Ok(Action::Down { wait: millis(ms)? }),
         ["up"] => Ok(Action::Up),
+        ["wheel", notches, ref across @ ..] if matches!(across, [] | ["across"]) => {
+            let number = notches
+                .parse()
+                .ok()
+                .filter(|number| (-100..=100).contains(number) && *number != 0);
+            Ok(Action::Wheel {
+                notches: number.ok_or_else(|| format!("{notches:?} is not -100 to 100 notches"))?,
+                across: !across.is_empty(),
+            })
+        }
         ["move", x, y, ref time @ ..] if time.len() <= 1 => {
             let time = time
                 .first()
@@ -310,7 +320,7 @@ fn read_mouse(words: &[String]) -> Result<Action, String> {
                 time,
             })
         }
-        _ => Err("the mouse can move <x> <y> [ms], go down or go up".to_owned()),
+        _ => Err("the mouse can move <x> <y> [ms], go down, go up or wheel <notches> [across]".to_owned()),
     }
 }
 
@@ -405,6 +415,8 @@ mod tests {
             "diff a",
             "type a",
             "key a hyper+x",
+            "mouse wheel 0",
+            "mouse wheel 3 down",
             "page a",
             "page --save x.html",
             "diff a b --save",

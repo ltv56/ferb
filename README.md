@@ -26,11 +26,13 @@ Only one `ferb build` on the PC runs at a time, whatever the project or terminal
 
 It ends with the exit code of the command, and stops what the command left running. A command still running after an hour is stopped (`--timeout`). There is no service: when nothing builds, nothing runs.
 
-## Keys
+## Keys and the wheel
 
 ```powershell
 ferb type "My window" "Xin chào"     # types this, in whatever language; a new line is Enter
 ferb key "My window" ctrl+s          # enter, esc, tab, backspace, delete, arrows, f1 to f24, ctrl, shift, alt
+ferb mouse wheel -3                  # three notches towards you, over the window under the pointer
+ferb mouse wheel 1 across            # the wheel that tilts
 ```
 
 The text of `type` is part of the command: it shows in the report, and other programs can read it from the list of processes, so do not type a real password. The keys go to what has the focus in the window. Shortcuts that the app reads in its message loop work, and an app built with `use_test_pointer()` also sees Ctrl, Shift and Alt as held when it asks. Without it, the text and the shortcuts still arrive, but asking key by key says they are up. A key is let go about 0.1 s after it was sent: an app slower than that may miss what was held with it.
@@ -176,7 +178,7 @@ ferb check "My app" target\debug\app.exe .    # 77 unless that window is that pr
 
 ## What it cannot do yet
 
-- The mouse has its left button only: no wheel, no right button, no title bar, no cursor shape, no "the mouse left".
+- The mouse has its left button and its wheel only: no right button, no title bar, no cursor shape, no "the mouse left".
 - An app that does not call `use_test_pointer` and registers a hotkey takes it from your desktop too, for as long as it runs.
 - The clipboard is shared with your desktop: a test that copies replaces what you had copied. A window station of its own would separate it, but Windows draws no window there.
 - `.cmd` and `.bat` files need `cmd /c` in front.

@@ -22,8 +22,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
     GetPhysicalCursorPos, GetWindowRect, MSG, RegisterClassW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowPos, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSW, WNDPROC, WS_EX_TOPMOST,
-    WS_POPUP, WS_VISIBLE,
+    SetWindowPos, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    WNDCLASSW, WNDPROC, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{BOOL, w};
 
@@ -262,6 +262,15 @@ extern "system" fn feel(window: HWND, message: u32, wparam: WPARAM, lparam: LPAR
         cursor.x, cursor.y, wparam.0
     );
     match message {
+        // Turned by this much, at a place on the screen.
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+            let wheel = if message == WM_MOUSEWHEEL {
+                "wheel"
+            } else {
+                "wheel across"
+            };
+            println!("{wheel} {} at {x} {y}", (wparam.0 >> 16) as i16);
+        }
         WM_MOUSEMOVE => {
             let moves = MOVES.get() + 1;
             MOVES.set(moves);

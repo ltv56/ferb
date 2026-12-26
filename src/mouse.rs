@@ -8,7 +8,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint, ScreenToClient};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GUITHREADINFO, GetClassNameW, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW,
-    SMTO_NORMAL, SendMessageTimeoutW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WindowFromPoint,
+    SMTO_NORMAL, SendMessageTimeoutW, WHEEL_DELTA, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WindowFromPoint,
 };
 use windows::core::BOOL;
 
@@ -32,6 +33,11 @@ pub enum Action {
         wait: Duration,
     },
     Up,
+    /// Notches of the wheel, away from the hand if above zero. Across: of the wheel that tilts.
+    Wheel {
+        notches: i16,
+        across: bool,
+    },
 }
 
 /// Success means that the messages were sent, not that the app has acted on them.
@@ -67,6 +73,18 @@ pub fn run(action: &Action) -> Result<(), Stop> {
             }
             pointer.end_turn();
             Ok(told?)
+        }
+        Action::Wheel { notches, across } => {
+            let at = pointer.at();
+            let window = target(at).ok_or("there is no window under the pointer")?;
+            let message = if across { WM_MOUSEHWHEEL } else { WM_MOUSEWHEEL };
+            // Unlike the other mouse messages, the wheel says where it is on the screen, not in the window.
+            let delta = i32::from(notches) * WHEEL_DELTA as i32;
+            let turned = (delta as u32 & 0xffff) << 16 | pointer.held();
+            let place = (at.1 as u32 & 0xffff) << 16 | (at.0 as u32 & 0xffff);
+            let to = (WPARAM(turned as usize), LPARAM(place as isize));
+            unsafe { PostMessageW(Some(window), message, to.0, to.1) }.map_err(|error| error.message())?;
+            Ok(())
         }
     }
 }
