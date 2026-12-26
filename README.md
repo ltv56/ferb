@@ -52,6 +52,16 @@ It waits up to 10 s for the name to show (or the ms you give as a third word), p
 
 It only knows what the app tells accessibility tools. Win32, Windows Forms and WPF tell. An app that draws its own buttons may tell nothing: use a picture and a place then. On this PC a Windows Forms window with 50 buttons took about 0.25 s to search, and one with 500 about 1.6 s.
 
+## Web apps (WebView2, Tauri)
+
+The commands above work on a page in WebView2 as they are: find, hover, click, typing, keys, the wheel and pictures. This was tried with a small app built on `wry` and `tao`, the libraries under Tauri. Give the test a data folder of its own, so that it does not read or write what the real app keeps, and does not share a browser process with a copy you have open:
+
+```powershell
+$env:WEBVIEW2_USER_DATA_FOLDER = "$env:TEMP\my-app-test"
+```
+
+That covers the web side only. What the app itself saves elsewhere is for the app to move. The Edge browser, unlike WebView2, draws nothing on a hidden desktop unless started with `--disable-backgrounding-occluded-windows`, and needs `--user-data-dir` for the same reason as above. Chrome and Electron have not been tried. For more than these commands can do, both speak the browser debugging protocol: `--remote-debugging-port`, only while testing.
+
 ## What changed on screen
 
 ```powershell
