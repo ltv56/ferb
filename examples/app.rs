@@ -1,4 +1,5 @@
 //! What the tests run: a small app that does as it is told.
+use std::io::Write;
 use std::process::{Command, exit};
 use std::thread::sleep;
 use std::time::Duration;
@@ -23,6 +24,21 @@ fn main() {
         Some("sleep") => {
             println!("{}", std::process::id());
             sleep(LONG);
+        }
+        Some("env") => println!("{}", std::env::var(&args[1]).unwrap_or_default()),
+        // Writes when it began and when it ended, to see whether two of these overlap.
+        Some("stamp") => {
+            let stamp = |what: &str| {
+                let mut file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&args[1])
+                    .unwrap();
+                writeln!(file, "{what} {}", std::process::id()).unwrap();
+            };
+            stamp("start");
+            sleep(Duration::from_millis(args[2].parse().unwrap()));
+            stamp("end");
         }
         Some("leave-one") => {
             let left = Command::new(std::env::current_exe().unwrap())

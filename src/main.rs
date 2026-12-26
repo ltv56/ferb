@@ -6,6 +6,7 @@ mod inside;
 mod machine;
 mod mouse;
 mod order;
+mod queue;
 mod report;
 mod run;
 mod shot;
@@ -16,6 +17,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use order::{Order, RunOptions};
+use queue::Needs;
 use report::{Ending, Report};
 use run::End;
 
@@ -28,6 +30,7 @@ const USAGE: &str = "usage: ferb run [--timeout <seconds>] [--report <folder>] -
        ferb check <window> <exe> [source folder]
        ferb drop <file> <x> <y>
        ferb doctor
+       ferb build [--memory <GB>] [--disk <GB>] [--wait <seconds>] [--timeout <seconds>] -- <command> [arguments]
 
 run: runs the program on a desktop that nobody sees, and stops all that it started.
 Its exit code says how the test went: 0 it passed, 77 it could not tell, anything else it failed.
@@ -45,7 +48,10 @@ from its top left corner. wait gives up after 10 s, or the time given, and exits
 
 check: only inside a run. Exits with 77 if the window is not of that program, or if the program is older than a file
 under the source folder. drop: only inside a run. Drags the file to that place, and exits with 1 if it is not taken.
-doctor: says what on this PC could spoil a test.";
+doctor: says what on this PC could spoil a test.
+build: runs one heavy command at a time on this PC, when 3 GB of memory and 5 GB of disk are free for it, or those
+given. It waits up to an hour, then exits with 77. It sets CARGO_BUILD_JOBS by the memory there is, unless you have,
+and ends with the exit code of the command.";
 
 /// What a test answers when it could not check anything. Other test runners use this number too.
 const NOT_COUNTED: u32 = 77;
@@ -85,6 +91,7 @@ fn main() -> ExitCode {
     let start = Instant::now();
     let done = match order::read(&args) {
         Ok(Order::Run(options, program)) => return test(&options, program),
+        Ok(Order::Build(needs, program)) => return build(&needs, program),
         Ok(Order::Mouse(action)) => mouse::run(&action),
         Ok(Order::Shot(window, file)) => shot::run(window, file),
         Ok(Order::Wait(until, time)) => wait::run(&until, time),
@@ -102,6 +109,19 @@ fn main() -> ExitCode {
     }
     report::step(&args, start.elapsed(), code, &why);
     ExitCode::from(code)
+}
+
+/// Ends with the exit code of the command, so that whoever asked sees what it saw.
+fn build(needs: &Needs, program: &[String]) -> ExitCode {
+    match queue::build(needs, program) {
+        Ok(code) => {
+            u8::try_from(code).map_or_else(|_| std::process::exit(code.cast_signed()), ExitCode::from)
+        }
+        Err(stop) => {
+            eprintln!("{}", stop.why);
+            ExitCode::from(stop.code)
+        }
+    }
 }
 
 fn test(options: &RunOptions, program: &[String]) -> ExitCode {

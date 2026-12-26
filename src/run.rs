@@ -11,7 +11,8 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+    SetInformationJobObject,
 };
 use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, CreateDesktopW, DESKTOP_CONTROL_FLAGS, HDESK,
@@ -50,7 +51,7 @@ pub fn run(program: &[String], timeout: Duration, streams: Option<[PipeWriter; 2
     let desktop = Desktop::new()?;
     let pointer = give_a_pointer(&desktop)?;
     let job = Job::new()?;
-    let process = job.start(program, &desktop, streams)?;
+    let process = job.start(program, Some(&desktop), streams)?;
     let time = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
     let end = match unsafe { WaitForSingleObject(process.0, time) } {
         WAIT_TIMEOUT => End::Late,
@@ -106,6 +107,34 @@ impl Drop for Desktop {
     }
 }
 
+/// How a command that ran beside us ended.
+pub struct Done {
+    /// None if it was still running when its time was up.
+    pub code: Option<u32>,
+    /// The most that it and all it started had committed at once, in bytes.
+    pub peak: u64,
+}
+
+/// Runs a command where we are, and stops all that it started when it ends.
+pub fn beside(program: &[String], timeout: Duration) -> Result<Done> {
+    let job = Job::new()?;
+    let process = job.start(program, None, None)?;
+    let time = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
+    let code = match unsafe { WaitForSingleObject(process.0, time) } {
+        WAIT_TIMEOUT => None,
+        WAIT_FAILED => return Err(Error::from_thread()),
+        _ => {
+            let mut code = 0;
+            unsafe { GetExitCodeProcess(process.0, &mut code) }?;
+            Some(code)
+        }
+    };
+    Ok(Done {
+        code,
+        peak: job.peak()?,
+    })
+}
+
 /// All that a test starts. Windows ends it with the last handle to it, also when this program is killed.
 struct Job(
     HANDLE,
@@ -130,10 +159,20 @@ impl Job {
         Ok(job)
     }
 
+    fn peak(&self) -> Result<u64> {
+        let mut used = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        let size = size_of_val(&used) as u32;
+        let into = (&raw mut used).cast::<c_void>();
+        unsafe {
+            QueryInformationJobObject(Some(self.0), JobObjectExtendedLimitInformation, into, size, None)
+        }?;
+        Ok(used.PeakJobMemoryUsed as u64)
+    }
+
     fn start(
         &self,
         program: &[String],
-        desktop: &Desktop,
+        desktop: Option<&Desktop>,
         streams: Option<[PipeWriter; 2]>,
     ) -> Result<Process> {
         let mut line: Vec<u16> = command_line::join(program).encode_utf16().chain([0]).collect();
@@ -147,7 +186,8 @@ impl Job {
         }
         let startup = STARTUPINFOW {
             cb: size_of::<STARTUPINFOW>() as u32,
-            lpDesktop: PWSTR(desktop.name.as_ptr().cast_mut()),
+            // None: the one that we are on.
+            lpDesktop: desktop.map_or(PWSTR::null(), |desktop| PWSTR(desktop.name.as_ptr().cast_mut())),
             dwFlags: STARTF_USESTDHANDLES,
             hStdInput: input,
             hStdOutput: output,

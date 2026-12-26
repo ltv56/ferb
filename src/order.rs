@@ -1,9 +1,13 @@
 //! What the command line asks for.
 use std::time::Duration;
 
+use crate::queue::Needs;
+
 use crate::mouse::Action;
 use crate::wait::{Until, Want};
 
+const BUILD_WAIT: Duration = Duration::from_secs(3600);
+const BUILD_TIME: Duration = Duration::from_secs(3600);
 const TIMEOUT: Duration = Duration::from_secs(60);
 const MOVE_TIME: Duration = Duration::from_millis(100);
 /// How long `down` waits for the other runs that have a button down.
@@ -28,6 +32,8 @@ pub enum Order<'a> {
     /// A file, and where to drop it.
     Drop(&'a str, (i16, i16)),
     Doctor,
+    /// What the build needs, and the command.
+    Build(Needs, &'a [String]),
 }
 
 pub fn read(args: &[String]) -> Result<Order<'_>, String> {
@@ -46,6 +52,7 @@ pub fn read(args: &[String]) -> Result<Order<'_>, String> {
             _ => Err("check takes a window, a program and maybe a source folder".to_owned()),
         },
         "doctor" if rest.is_empty() => Ok(Order::Doctor),
+        "build" => read_build(rest),
         "drop" => match rest {
             [file, x, y] => Ok(Order::Drop(file, (side(x)?, side(y)?))),
             _ => Err("drop takes a file, x and y".to_owned()),
@@ -117,6 +124,41 @@ fn millis(word: &str) -> Result<Duration, String> {
         .parse()
         .map_err(|_| format!("{word:?} is no number of milliseconds"))?;
     Ok(Duration::from_millis(ms.into()))
+}
+
+fn read_build(mut rest: &[String]) -> Result<Order<'_>, String> {
+    let mut needs = Needs {
+        memory: 3,
+        disk: 5,
+        wait: BUILD_WAIT,
+        timeout: BUILD_TIME,
+    };
+    loop {
+        let [word, more @ ..] = rest else {
+            return Err("no command given after --".to_owned());
+        };
+        if word == "--" {
+            if more.is_empty() {
+                return Err("no command given after --".to_owned());
+            }
+            return Ok(Order::Build(needs, more));
+        }
+        let [number, more @ ..] = more else {
+            return Err(format!("{word} needs a number"));
+        };
+        let number: u32 = number
+            .parse()
+            .map_err(|_| format!("{number:?} is not a number"))?;
+        let number = u64::from(number);
+        match word.as_str() {
+            "--memory" => needs.memory = number,
+            "--disk" => needs.disk = number,
+            "--wait" => needs.wait = Duration::from_secs(number),
+            "--timeout" if number > 0 => needs.timeout = Duration::from_secs(number),
+            _ => return Err(format!("build does not take {word:?}")),
+        }
+        rest = more;
+    }
 }
 
 /// One side of a place on the screen.
@@ -224,6 +266,11 @@ mod tests {
             "drop file 1",
             "drop file 1 a",
             "doctor now",
+            "build",
+            "build cargo",
+            "build --",
+            "build --memory -- cargo",
+            "build --timeout 0 -- cargo",
             "mouse move 1",
             "mouse move a 1",
             "mouse move 1 40000",

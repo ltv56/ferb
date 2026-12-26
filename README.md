@@ -15,6 +15,17 @@ The test, and every app it starts, runs on a desktop that Windows never shows. I
 | anything else, or its time is up | `FAIL` | 1 |
 | it did not run at all | an error | 2 |
 
+## Builds that take turns
+
+```powershell
+ferb build -- cargo build
+ferb build --memory 6 --disk 20 -- cargo build --release
+```
+
+Only one `ferb build` on the PC runs at a time, whatever the project or terminal; the others wait. It starts when 3 GB can still be committed and 5 GB of disk is free (`--memory`, `--disk`), waits an hour at most (`--wait`), then exits with 77. Unless you set `CARGO_BUILD_JOBS`, it picks it: the GB that can be committed, less two. That rule comes from clean debug builds of two Rust projects, which committed 2 to 3.4 GB; a release build of a large one may need more, and each build prints what it took.
+
+It ends with the exit code of the command, and stops what the command left running. A command still running after an hour is stopped (`--timeout`). There is no service: when nothing builds, nothing runs.
+
 ## The PC itself
 
 ```powershell
