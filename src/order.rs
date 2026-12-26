@@ -34,6 +34,10 @@ pub enum Order<'a> {
     Doctor,
     /// What the build needs, and the command.
     Build(Needs, &'a [String]),
+    /// Folders to look in, and how many days since something in them was written.
+    Clean(&'a [String], u64),
+    /// Folders to remove.
+    Delete(&'a [String]),
 }
 
 pub fn read(args: &[String]) -> Result<Order<'_>, String> {
@@ -53,6 +57,17 @@ pub fn read(args: &[String]) -> Result<Order<'_>, String> {
         },
         "doctor" if rest.is_empty() => Ok(Order::Doctor),
         "build" => read_build(rest),
+        "clean" => match rest {
+            [flag, folders @ ..] if flag == "--delete" && !folders.is_empty() => Ok(Order::Delete(folders)),
+            [flag, days, folders @ ..] if flag == "--older" && !folders.is_empty() => {
+                let days = days
+                    .parse()
+                    .map_err(|_| format!("{days:?} is not a number of days"))?;
+                Ok(Order::Clean(folders, days))
+            }
+            [first, ..] if !first.starts_with("--") => Ok(Order::Clean(rest, 0)),
+            _ => Err("clean takes folders to look in, or --delete and what to remove".to_owned()),
+        },
         "drop" => match rest {
             [file, x, y] => Ok(Order::Drop(file, (side(x)?, side(y)?))),
             _ => Err("drop takes a file, x and y".to_owned()),
@@ -266,6 +281,10 @@ mod tests {
             "drop file 1",
             "drop file 1 a",
             "doctor now",
+            "clean",
+            "clean --delete",
+            "clean --older soon .",
+            "clean --older 3",
             "build",
             "build cargo",
             "build --",

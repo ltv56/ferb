@@ -1,4 +1,5 @@
 mod check;
+mod clean;
 mod command_line;
 mod doctor;
 mod drop_file;
@@ -30,6 +31,7 @@ const USAGE: &str = "usage: ferb run [--timeout <seconds>] [--report <folder>] -
        ferb check <window> <exe> [source folder]
        ferb drop <file> <x> <y>
        ferb doctor
+       ferb clean [--older <days>] <folder>... | --delete <folder>...
        ferb build [--memory <GB>] [--disk <GB>] [--wait <seconds>] [--timeout <seconds>] -- <command> [arguments]
 
 run: runs the program on a desktop that nobody sees, and stops all that it started.
@@ -49,6 +51,7 @@ from its top left corner. wait gives up after 10 s, or the time given, and exits
 check: only inside a run. Exits with 77 if the window is not of that program, or if the program is older than a file
 under the source folder. drop: only inside a run. Drags the file to that place, and exits with 1 if it is not taken.
 doctor: says what on this PC could spoil a test.
+clean: lists what builds and tests left under these folders. --delete removes the ones you name.
 build: runs one heavy command at a time on this PC, when 3 GB of memory and 5 GB of disk are free for it, or those
 given. It waits up to an hour, then exits with 77. It sets CARGO_BUILD_JOBS by the memory there is, unless you have,
 and ends with the exit code of the command.";
@@ -97,6 +100,8 @@ fn main() -> ExitCode {
         Ok(Order::Wait(until, time)) => wait::run(&until, time),
         Ok(Order::Check(window, exe, sources)) => check::run(window, exe, sources),
         Ok(Order::Drop(file, to)) => drop_file::run(file, to),
+        Ok(Order::Clean(folders, older)) => clean::list(folders, older),
+        Ok(Order::Delete(folders)) => clean::delete(folders),
         Ok(Order::Doctor) => {
             doctor::run();
             Ok(())

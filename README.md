@@ -26,6 +26,16 @@ Only one `ferb build` on the PC runs at a time, whatever the project or terminal
 
 It ends with the exit code of the command, and stops what the command left running. A command still running after an hour is stopped (`--timeout`). There is no service: when nothing builds, nothing runs.
 
+## What builds and tests leave behind
+
+```powershell
+ferb clean D:\DEV $env:TEMP              # size, age in days, kind and place of each, the largest first
+ferb clean --older 30 D:\DEV             # only what was last written a month ago
+ferb clean --delete D:\DEV\app\target     # removes what you name
+```
+
+It lists folders marked as a cache (cargo marks its `target`), `node_modules` next to a `package.json`, linked git worktrees, and browser profiles in the temp folder. Nothing else can be removed with it, and it never follows a link. A worktree goes only if git keeps all of it: not with a changed, new or ignored file, apart from build folders. Its commits stay in the repository. Removing waits for a `ferb build` that is under way. A folder with a file in use is only partly removed; it stays listed, so remove it again once that program is gone.
+
 ## The PC itself
 
 ```powershell

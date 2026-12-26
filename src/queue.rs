@@ -108,8 +108,16 @@ fn wait_for_room(needs: &Needs, until: Instant) -> Result<(), Stop> {
     }
 }
 
+/// The place at the head of the queue, unless we are in a build that has it.
+pub fn turn(wait: Duration) -> Result<Option<Turn>, Stop> {
+    if std::env::var_os(VARIABLE).is_some() {
+        return Ok(None);
+    }
+    Turn::take(Instant::now() + wait).map(Some)
+}
+
 /// Holds the queue, until dropped.
-struct Turn(Owned<windows::Win32::Foundation::HANDLE>);
+pub struct Turn(Owned<windows::Win32::Foundation::HANDLE>);
 
 impl Turn {
     fn take(until: Instant) -> Result<Self, Stop> {
@@ -124,10 +132,10 @@ impl Turn {
             end == WAIT_OBJECT_0 || end == WAIT_ABANDONED
         };
         if !held(0) {
-            eprintln!("ferb: waiting for another build");
+            eprintln!("ferb: waiting for a build to end");
             let left = until.saturating_duration_since(Instant::now()).as_millis();
             if !held(u32::try_from(left).unwrap_or(u32::MAX - 1)) {
-                return Err(Stop::not_counted("ferb: did not build: another build still runs"));
+                return Err(Stop::not_counted("ferb: gave up: another build still runs"));
             }
         }
         Ok(Self(mutex))
