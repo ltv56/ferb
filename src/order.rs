@@ -63,6 +63,8 @@ pub enum Order<'a> {
     Type(&'a str, &'a str),
     /// Window and key.
     Key(&'a str, Combo),
+    /// Window, name, and how long to wait for it.
+    Find(&'a str, &'a str, Duration),
 }
 
 pub fn read(args: &[String]) -> Result<Order<'_>, String> {
@@ -88,6 +90,11 @@ pub fn read(args: &[String]) -> Result<Order<'_>, String> {
         "type" => match rest {
             [window, text] => Ok(Order::Type(window, text)),
             _ => Err("type takes a window and a text".to_owned()),
+        },
+        "find" => match rest {
+            [window, name] => Ok(Order::Find(window, name, EVENT_WAIT)),
+            [window, name, ms] => Ok(Order::Find(window, name, millis(ms)?)),
+            _ => Err("find takes a window, a name and maybe how long to wait in ms".to_owned()),
         },
         "key" => match rest {
             [window, combo] => Ok(Order::Key(window, keys::combo(combo)?)),
@@ -413,6 +420,8 @@ mod tests {
             "leak x 8 --within some -- cmd",
             "compare a",
             "diff a",
+            "find a",
+            "find a b soon",
             "type a",
             "key a hyper+x",
             "mouse wheel 0",

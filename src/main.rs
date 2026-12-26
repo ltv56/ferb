@@ -4,6 +4,7 @@ mod command_line;
 mod diff;
 mod doctor;
 mod drop_file;
+mod find;
 mod inside;
 mod keys;
 mod machine;
@@ -32,6 +33,7 @@ const USAGE: &str = "usage: ferb run [--timeout <seconds>] [--report <folder>] [
        ferb mouse move <x> <y> [ms] | down [ms] | up
        ferb mouse wheel <notches> [across]
        ferb type <window> <text>
+       ferb find <window> <name> [ms]
        ferb key <window> <key such as enter or ctrl+s>
        ferb shot <window> <file.png>
        ferb wait window <window> [ms]
@@ -77,6 +79,7 @@ passes only if the test fails.
 page: puts the reports of these folders on one page, what failed first.
 type, key, mouse wheel: inside a run, posted to the app as the keyboard and the wheel would post them. Keys go to
 what has the focus in the window. Success means that they were sent.
+find: inside a run, prints x and y of the middle of what has this name in the window, to give to mouse move.
 who: says which programs listen on a port, or have a file open or run it. It stops none of them.
 build: runs one heavy command at a time on this PC, when 3 GB of memory and 5 GB of disk are free for it, or those
 given. It waits up to an hour, then exits with 77. It sets CARGO_BUILD_JOBS by the memory there is, unless you have,
@@ -136,6 +139,7 @@ fn main() -> ExitCode {
         Ok(Order::Page(folders, file)) => page::run(folders, file),
         Ok(Order::Type(window, text)) => keys::type_text(window, text),
         Ok(Order::Key(window, combo)) => keys::press(window, &combo),
+        Ok(Order::Find(window, name, time)) => find::run(window, name, time),
         Ok(Order::Doctor) => {
             doctor::run();
             Ok(())

@@ -1,5 +1,5 @@
-//! A window with a text box and one shortcut, Ctrl+S, that says what keys do to it, and `keys script`, which runs
-//! commands of the tool on such a window.
+//! A window with a text box, a button and one shortcut, Ctrl+S, that says what keys and clicks do to it, and `keys
+//! script`, which runs commands of the tool on such a window.
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio, exit};
 use std::thread::sleep;
@@ -9,14 +9,15 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::{
     ACCEL, CreateAcceleratorTableW, CreateWindowExW, DefWindowProcW, DispatchMessageW, ES_AUTOVSCROLL,
-    ES_MULTILINE, FCONTROL, FVIRTKEY, FindWindowW, GetDlgItem, GetMessageW, GetWindowTextW, HMENU, MSG,
-    PostMessageW, RegisterClassW, TranslateAcceleratorW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_APP, WM_CHAR, WM_COMMAND, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_CHILD,
-    WS_POPUP, WS_VISIBLE,
+    ES_MULTILINE, FCONTROL, FVIRTKEY, FindWindowW, GetDlgItem, GetMessageW, GetWindowTextW, HMENU,
+    LB_ADDSTRING, MSG, PostMessageW, RegisterClassW, SendMessageW, TranslateAcceleratorW, TranslateMessage,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CHAR, WM_COMMAND, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WNDCLASSW, WS_CHILD, WS_POPUP, WS_VISIBLE, WS_VSCROLL,
 };
-use windows::core::w;
+use windows::core::{HSTRING, PCWSTR, w};
 
 const BOX: i32 = 1;
+const BUTTON: u16 = 3;
 const SAVE: u16 = 2;
 
 /// Runs these commands of the tool on a window of its own, then prints what that one said, up to what is in its box.
@@ -29,10 +30,15 @@ fn script(mode: &str, commands: &[String]) {
         .map(Result::unwrap);
     assert_eq!(said.next().unwrap(), "shown");
     for command in commands {
-        let tool = std::env::var("FERB").unwrap();
-        let status = Command::new(tool).args(command.split('|')).status().unwrap();
-        if !status.success() {
-            exit(status.code().unwrap());
+        // `click|name` finds what has that name and clicks where the tool says it is.
+        if let Some(name) = command.strip_prefix("click|") {
+            let found = tool(&["find", "ferb-keys", name]);
+            let (x, y) = found.lines().next().unwrap().split_once(' ').unwrap();
+            tool(&["mouse", "move", x, y, "0"]);
+            tool(&["mouse", "down"]);
+            tool(&["mouse", "up"]);
+        } else {
+            print!("{}", tool(&command.split('|').collect::<Vec<_>>()));
         }
     }
     // Posted after all that the commands posted, so it is answered after them.
@@ -47,6 +53,20 @@ fn script(mode: &str, commands: &[String]) {
     }
     app.kill().unwrap();
     app.wait().unwrap();
+}
+
+/// Runs the tool, and ends with its exit code if it did not do it.
+fn tool(args: &[&str]) -> String {
+    let tool = std::env::var("FERB").unwrap();
+    let done = Command::new(tool)
+        .args(args)
+        .stderr(Stdio::inherit())
+        .output()
+        .unwrap();
+    if !done.status.success() {
+        exit(done.status.code().unwrap());
+    }
+    String::from_utf8(done.stdout).unwrap()
 }
 
 fn main() {
@@ -92,13 +112,93 @@ fn main() {
             0,
             0,
             300,
-            200,
+            160,
             Some(window),
             menu,
             None,
             None,
         )
         .unwrap();
+        let button = |name: PCWSTR, x, style| {
+            let menu = Some(HMENU(usize::from(BUTTON) as *mut _));
+            let (kind, class) = (WINDOW_EX_STYLE(0), w!("BUTTON"));
+            CreateWindowExW(
+                kind,
+                class,
+                name,
+                style,
+                x,
+                165,
+                90,
+                30,
+                Some(window),
+                menu,
+                None,
+                None,
+            )
+            .unwrap();
+        };
+        button(w!("Press me"), 10, WS_CHILD | WS_VISIBLE);
+        button(w!("Twin"), 105, WS_CHILD | WS_VISIBLE);
+        button(w!("Twin"), 200, WS_CHILD | WS_VISIBLE);
+        button(w!("Not shown"), 10, WS_CHILD);
+        // There, but beyond the edge of the window.
+        button(w!("Out of view"), 1000, WS_CHILD | WS_VISIBLE);
+        // A button below the edge of its parent, but inside the window: it is cut off and cannot be clicked.
+        let (kind, class) = (WINDOW_EX_STYLE(0), w!("STATIC"));
+        let holder = CreateWindowExW(
+            kind,
+            class,
+            None,
+            WS_CHILD | WS_VISIBLE,
+            100,
+            0,
+            100,
+            30,
+            Some(window),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let (class, style) = (w!("BUTTON"), WS_CHILD | WS_VISIBLE);
+        CreateWindowExW(
+            kind,
+            class,
+            w!("Cut off"),
+            style,
+            0,
+            60,
+            90,
+            30,
+            Some(holder),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        // A list that shows two of its rows. Where the others would be is still inside the window.
+        let style = WS_CHILD | WS_VISIBLE | WS_VSCROLL;
+        let (kind, class) = (WINDOW_EX_STYLE(0), w!("LISTBOX"));
+        let list = CreateWindowExW(
+            kind,
+            class,
+            None,
+            style,
+            200,
+            0,
+            100,
+            36,
+            Some(window),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        for row in 0..30 {
+            let name = HSTRING::from(format!("row {row}"));
+            SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(name.as_ptr() as isize)));
+        }
         let _ = SetFocus(Some(edit));
         let shortcuts = [ACCEL {
             fVirt: FCONTROL | FVIRTKEY,
@@ -136,6 +236,7 @@ fn main() {
 extern "system" fn hear(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         WM_COMMAND if wparam.0 as u16 == SAVE => println!("saved"),
+        WM_COMMAND if wparam.0 as u16 == BUTTON => println!("pressed"),
         // Asks what is in the box by now.
         WM_APP => unsafe {
             let mut text = [0u16; 256];

@@ -39,6 +39,19 @@ The text of `type` is part of the command: it shows in the report, and other pro
 
 Not covered: system-wide hotkeys (`RegisterHotKey`), input methods such as UniKey, touch and pinch (Windows injects touch only into the desktop you are using), and the Windows logo key. Try those by hand.
 
+## Finding things by name
+
+Inside a run, `ferb find` asks for a button or a box by its name, the way a screen reader does, and prints the middle of it:
+
+```powershell
+$x, $y = -split @(ferb find "My window" "Save")[0]
+ferb mouse move $x $y; ferb mouse down; ferb mouse up
+```
+
+It waits up to 10 s for the name to show (or the ms you give as a third word), prints one line for each thing of that name, and fails with the names it did find. A thing that is scrolled away or hangs out of its window is not handed out, as no click would reach it.
+
+It only knows what the app tells accessibility tools. Win32, Windows Forms and WPF tell. An app that draws its own buttons may tell nothing: use a picture and a place then. On this PC a Windows Forms window with 50 buttons took about 0.25 s to search, and one with 500 about 1.6 s.
+
 ## What changed on screen
 
 ```powershell
