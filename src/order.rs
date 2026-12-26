@@ -17,6 +17,8 @@ pub enum Order<'a> {
     /// A window, and the file its picture goes into.
     Shot(&'a str, &'a str),
     Wait(Until, Duration),
+    /// A window, the program it should be of, and where its sources are.
+    Check(&'a str, &'a str, Option<&'a str>),
 }
 
 pub fn read(args: &[String]) -> Result<Order<'_>, String> {
@@ -29,6 +31,11 @@ pub fn read(args: &[String]) -> Result<Order<'_>, String> {
             _ => Err("shot takes a window and a file".to_owned()),
         },
         "wait" => read_wait(rest),
+        "check" => match rest {
+            [window, exe] => Ok(Order::Check(window, exe, None)),
+            [window, exe, sources] => Ok(Order::Check(window, exe, Some(sources))),
+            _ => Err("check takes a window, a program and maybe a source folder".to_owned()),
+        },
         _ => Err(format!("there is no command {command:?}")),
     }
 }
@@ -188,6 +195,8 @@ mod tests {
             "wait pixel a 1 2 red",
             "wait pixel a 1 2 1234567",
             "wait line file",
+            "check window",
+            "check a b c d",
             "mouse move 1",
             "mouse move a 1",
             "mouse move 1 40000",

@@ -1,3 +1,4 @@
+mod check;
 mod command_line;
 mod inside;
 mod mouse;
@@ -19,6 +20,7 @@ const USAGE: &str = "usage: ferb run [--timeout <seconds>] -- <program> [argumen
        ferb wait window <window> [ms]
        ferb wait pixel <window> <x> <y> <rrggbb | changed> [ms]
        ferb wait line <file> <text> [ms]
+       ferb check <window> <exe> [source folder]
 
 run: runs the program on a desktop that nobody sees, and stops all that it started.
 Its exit code says how the test went: 0 it passed, 77 it could not tell, anything else it failed.
@@ -30,7 +32,10 @@ time has a button down, so `down` waits up to 30 s for its turn, or the time giv
 Wait for what it does.
 
 shot, wait window, wait pixel: only inside a run. A window is named by its title or its class. x and y are counted
-from its top left corner. wait gives up after 10 s, or the time given, and exits with 1.";
+from its top left corner. wait gives up after 10 s, or the time given, and exits with 1.
+
+check: only inside a run. Exits with 77 if the window is not of that program, or if the program is older than a file
+under the source folder.";
 
 /// What a test answers when it could not check anything. Other test runners use this number too.
 const NOT_COUNTED: u32 = 77;
@@ -48,10 +53,10 @@ impl Stop {
     }
 
     /// It could not tell. The app is not to blame.
-    fn not_counted(why: &str) -> Self {
+    fn not_counted(why: impl Into<String>) -> Self {
         Self {
             code: 77,
-            why: why.to_owned(),
+            why: why.into(),
         }
     }
 }
@@ -72,6 +77,7 @@ fn main() -> ExitCode {
         Ok(Order::Mouse(action)) => mouse::run(&action),
         Ok(Order::Shot(window, file)) => shot::run(window, file),
         Ok(Order::Wait(until, time)) => wait::run(&until, time),
+        Ok(Order::Check(window, exe, sources)) => check::run(window, exe, sources),
         Err(wrong) => Err(format!("{wrong}\n\n{USAGE}").into()),
     };
     match done {

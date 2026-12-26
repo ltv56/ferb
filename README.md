@@ -51,6 +51,14 @@ ferb shot "My app" app.png             # a picture of that window alone
 
 `wait` gives up after 10 s, or the time given in milliseconds, and exits with 1, saying what it saw last. A window is named by its title or its class, and places in it are counted from its top left corner. Only `wait line` works outside a run.
 
+## The right build
+
+```powershell
+ferb check "My app" target\debug\app.exe .    # 77 unless that window is that program, newer than every file here
+```
+
+`check` prints the process and the SHA-256 of the program. It skips `target`, `node_modules` and `.git` when it looks for sources.
+
 ## What it cannot do yet
 
 - The mouse has its left button only: no wheel, no keys, no title bar, no cursor shape, no "the mouse left".
