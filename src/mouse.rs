@@ -66,6 +66,8 @@ pub fn run(action: &Action) -> Result<(), Stop> {
                 // The window never heard of it, so no button is down.
                 pointer.hold(0);
                 pointer.end_turn();
+            } else {
+                wait_until_taken(window);
             }
             told
         }
@@ -97,6 +99,18 @@ pub fn run(action: &Action) -> Result<(), Stop> {
             unsafe { PostMessageW(Some(window), message, to.0, to.1) }.map_err(|error| error.message())?;
             Ok(())
         }
+    }
+}
+
+/// A test goes on as soon as `down` is back. An app that starts a drag on the press has to get that far first, or
+/// the next move goes to whatever is under the pointer and the drag never hears of it. Asked twice: the first answer
+/// may come before the app has taken the press. By the second it has, or its drag has begun and takes messages.
+fn wait_until_taken(window: HWND) {
+    let time = ANSWER.as_millis() as u32;
+    for _ in 0..2 {
+        let (none, zero) = (WPARAM(0), LPARAM(0));
+        unsafe { SendMessageTimeoutW(window, WM_NULL, none, zero, SMTO_ABORTIFHUNG, time, None) };
+        sleep(SETTLE);
     }
 }
 

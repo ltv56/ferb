@@ -1,6 +1,7 @@
 //! Two apps for a real drag and drop: `drag source <file>` drags the file when it is pressed, `drag target` says
 //! what lands on it. `drag drive <file>` is a test script that drags from the one onto the other, and `drag past
-//! <file>` one that goes over an app that does not answer, and lets go before it does.
+//! <file>` one that goes over an app that does not answer, and lets go before it does. `drag late <file>` is the
+//! same with a source that is slow to start its drag.
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio, exit};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -22,14 +23,19 @@ use windows::core::*;
 static FILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// The file a slow target writes when it takes one.
 static MARK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// How long the source takes from its press to the start of the drag, as an app may on a busy PC.
+static LATE: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["drive", file] => drive(file, false),
         ["past", file] => drive(file, true),
-        ["source", file] => {
+        ["late", file] => drive_with(file, true, &["late"]),
+        ["source", file, ref late @ ..] => {
             FILE.set(file.to_owned()).unwrap();
+            let late = if late.is_empty() { 0 } else { 300 };
+            LATE.set(Duration::from_millis(late)).unwrap();
             window(Role::Source);
         }
         ["target"] => window(Role::Target),
@@ -43,8 +49,12 @@ fn main() {
     }
 }
 
-#[expect(clippy::zombie_processes, reason = "the run stops them")]
 fn drive(file: &str, past_a_busy_one: bool) {
+    drive_with(file, past_a_busy_one, &[]);
+}
+
+#[expect(clippy::zombie_processes, reason = "the run stops them")]
+fn drive_with(file: &str, past_a_busy_one: bool, source_args: &[&str]) {
     let start = |args: &[&str]| {
         let mut app = Command::new(std::env::current_exe().unwrap());
         let app = app.args(args).stdout(Stdio::piped()).spawn().unwrap();
@@ -65,7 +75,7 @@ fn drive(file: &str, past_a_busy_one: bool) {
     let fast = ["target"];
     let mut target = start(if past_a_busy_one { &slow[..] } else { &fast });
     let mut busy = past_a_busy_one.then(|| start(&["busy"]));
-    let mut source = start(&["source", file]);
+    let mut source = start(&[&["source", file], source_args].concat());
     let hear = |from: &mut dyn Iterator<Item = String>| println!("{}", from.next().unwrap());
     hear(&mut target);
     if let Some(busy) = &mut busy {
@@ -218,6 +228,7 @@ extern "system" fn source(window: HWND, message: u32, wparam: WPARAM, lparam: LP
     let drag: IDropSource = Source.into();
     let mut effect = DROPEFFECT::default();
     println!("source: dragging");
+    std::thread::sleep(*LATE.get().unwrap());
     let _awake = stay_awake();
     let end = unsafe { DoDragDrop(&data, &drag, DROPEFFECT_COPY, &mut effect) };
     if end == DRAGDROP_S_DROP && effect != DROPEFFECT_NONE {

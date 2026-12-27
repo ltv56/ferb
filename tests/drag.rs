@@ -70,6 +70,14 @@ fn up_waits_for_apps_that_are_slow_to_take_a_drag() {
     std::fs::remove_file(file).unwrap();
 }
 
+/// A test moves on as soon as `down` is back, so it is not to come back before the app has taken the press.
+#[test]
+fn a_move_right_after_down_reaches_a_drag_that_starts_late() {
+    let file = file("late");
+    assert_arrived(&scripted("late", &file).output().unwrap(), &file);
+    std::fs::remove_file(file).unwrap();
+}
+
 #[test]
 fn four_runs_drag_at_once_and_each_file_arrives() {
     let files = ["a", "b", "c", "d"].map(file);
