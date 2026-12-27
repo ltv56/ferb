@@ -25,7 +25,8 @@ jobs:
       # Without the targets for tests, and so without the features that only those ask for: what a user builds.
       - run: cargo check --locked
       - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked -- --show-output
+      # All test files run, also after one failed.
+      - run: cargo test --locked --no-fail-fast -- --show-output
 
   audit:
     runs-on: ubuntu-latest
