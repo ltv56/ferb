@@ -1,11 +1,12 @@
 //! A window that says what the mouse does to it, and `pad drive` and `pad scaled`, test scripts that move the
-//! mouse over it.
+//! mouse over it. `pad drive-titled` is the same over a window that draws its own title bar.
 use std::cell::Cell;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio, exit};
 use std::thread::sleep;
 use std::time::Duration;
 
+use ferb::pointer::{Pointer, VARIABLE};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, EnumDisplayMonitors, FillRect, HDC, HMONITOR,
@@ -21,9 +22,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
-    GetPhysicalCursorPos, GetWindowRect, MSG, RegisterClassW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowPos, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
-    WNDCLASSW, WNDPROC, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    GetPhysicalCursorPos, GetWindowRect, HTCAPTION, HTCLIENT, HTCLOSE, MSG, RegisterClassW, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_PAINT, WNDCLASSW,
+    WNDPROC, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{BOOL, w};
 
@@ -34,7 +36,8 @@ const SIZE: (i32, i32) = (300, 200);
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.split_first() {
-        Some((mode, commands)) if mode == "drive" => drive(commands),
+        Some((mode, commands)) if mode == "drive" => drive(&[], commands),
+        Some((mode, commands)) if mode == "drive-titled" => drive(&["titled"], commands),
         Some((mode, _)) if mode == "scaled" => scaled(),
         Some((mode, commands)) if mode == "script" => script(commands),
         Some((mode, held)) if mode == "hotkey" => hotkey(&held[0]),
@@ -58,6 +61,7 @@ fn main() {
                         }
                     });
                 }
+                TITLED.set(mode.is_some_and(|(mode, _)| mode == "titled"));
                 show(Some(feel));
             }
         }
@@ -109,8 +113,8 @@ fn mouse(words: &[&str]) {
 }
 
 /// Gives the mouse these commands one by one, each after the window has said that it felt the last one.
-fn drive(commands: &[String]) {
-    let mut said = start(&[]);
+fn drive(pad: &[&str], commands: &[String]) {
+    let mut said = start(pad);
     println!("{}\n{}", said.next().unwrap(), said.next().unwrap());
     for command in commands {
         // Stays as it is, so that a test can kill the run in the middle of a press.
@@ -131,14 +135,26 @@ fn drive(commands: &[String]) {
     }
 }
 
-/// Runs these commands of the tool on the pad, one after the other. The words of each are parted by `|`.
+/// Runs these commands of the tool on the pad, one after the other. The words of each are parted by `|`. After
+/// `may|` the script goes on when the tool fails, and `held` says which buttons the run holds down.
 fn script(commands: &[String]) {
     let mut said = start(&[]).skip(1);
     said.next().unwrap();
     for command in commands {
+        if command == "held" {
+            let page = std::env::var(VARIABLE).unwrap();
+            println!("held {}", Pointer::open(&page).unwrap().held());
+            continue;
+        }
+        let (may, command) = match command.strip_prefix("may|") {
+            Some(command) => (true, command),
+            None => (false, command.as_str()),
+        };
         let tool = std::env::var("FERB").unwrap();
         let status = Command::new(tool).args(command.split('|')).status().unwrap();
-        if !status.success() {
+        if may {
+            println!("exit {}", status.code().unwrap());
+        } else if !status.success() {
             exit(status.code().unwrap());
         }
     }
@@ -208,6 +224,43 @@ extern "system" fn compare(window: HWND, message: u32, wparam: WPARAM, lparam: L
     LRESULT(0)
 }
 
+/// With a title bar that it draws itself: this high, with one button this wide at its right end.
+const BAR: i32 = 30;
+const BUTTON: i32 = 40;
+
+thread_local!(static TITLED: Cell<bool> = const { Cell::new(false) });
+
+/// What the title bar is told. The mouse says here which part it is on, and where that is on the screen.
+fn feel_bar(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    let mut at = POINT {
+        x: (lparam.0 as i16).into(),
+        y: ((lparam.0 >> 16) as i16).into(),
+    };
+    if !matches!(
+        message,
+        WM_NCHITTEST | WM_NCMOUSEMOVE | WM_NCLBUTTONDOWN | WM_NCLBUTTONUP
+    ) {
+        return None;
+    }
+    let _ = unsafe { ScreenToClient(window, &mut at) };
+    let name = match message {
+        WM_NCMOUSEMOVE => "move",
+        WM_NCLBUTTONDOWN => "down",
+        WM_NCLBUTTONUP => "up",
+        _ => {
+            let part = match at {
+                POINT { y: BAR.., .. } => HTCLIENT,
+                POINT { x, .. } if x >= SIZE.0 - BUTTON => HTCLOSE,
+                _ => HTCAPTION,
+            };
+            return Some(LRESULT(part as isize));
+        }
+    };
+    let (x, y, part) = (at.x, at.y, wparam.0);
+    println!("{name} {x} {y} | on {part}");
+    Some(LRESULT(0))
+}
+
 thread_local!(static MOVES: Cell<u32> = const { Cell::new(0) });
 thread_local!(static COLOR: Cell<u32> = const { Cell::new(GREEN) });
 /// As Windows writes colours: 0x00BBGGRR.
@@ -249,6 +302,11 @@ fn paint(window: HWND) {
 }
 
 extern "system" fn feel(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if TITLED.get()
+        && let Some(answer) = feel_bar(window, message, wparam, lparam)
+    {
+        return answer;
+    }
     let (x, y) = (lparam.0 as i16, (lparam.0 >> 16) as i16);
     let (mut cursor, mut physical) = (POINT::default(), POINT::default());
     // An app may ask either way, so both must answer the same.
@@ -318,6 +376,10 @@ fn show(feel: WNDPROC) {
         )
         .unwrap();
         println!("shown");
+        // As an app that is stuck: it takes no message any more.
+        if std::env::var_os("PAD_HANG").is_some() {
+            sleep(Duration::from_secs(60));
+        }
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             DispatchMessageW(&message);

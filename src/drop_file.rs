@@ -37,7 +37,7 @@ pub fn run(file: &str, to: (i16, i16)) -> Result<(), Stop> {
     let carrier = carry(pointer.clone(), to);
     // Windows runs the drag inside this call, and returns when the button is up.
     let taken = unsafe { SHDoDragDrop(None, &data, None::<&IDropSource>, DROPEFFECT_COPY) };
-    let carried = carrier.join().unwrap_or(Err("the pointer got lost".to_owned()));
+    let carried = carrier.join().unwrap_or(Err("the pointer got lost".into()));
     pointer.end_turn();
     carried?;
     match taken {
@@ -76,7 +76,7 @@ fn data_of(file: &str) -> windows::core::Result<IDataObject> {
 }
 
 /// Takes the pointer to its place and lets go there, while the thread that started this is inside the drag.
-fn carry(pointer: Arc<Pointer>, to: (i32, i32)) -> std::thread::JoinHandle<Result<(), String>> {
+fn carry(pointer: Arc<Pointer>, to: (i32, i32)) -> std::thread::JoinHandle<Result<(), Stop>> {
     let dragging = unsafe { GetCurrentThreadId() };
     spawn(move || {
         let window = holds_the_mouse(dragging);

@@ -7,9 +7,10 @@ use ferb::pointer::{LEFT, Pointer};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint, ScreenToClient};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GUITHREADINFO, GetClassNameW, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW,
-    SMTO_NORMAL, SendMessageTimeoutW, WHEEL_DELTA, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WindowFromPoint,
+    EnumWindows, GUITHREADINFO, GetClassNameW, GetGUIThreadInfo, GetWindowThreadProcessId, HTCLIENT,
+    IsWindow, PostMessageW, SMTO_ABORTIFHUNG, SMTO_NORMAL, SendMessageTimeoutW, WHEEL_DELTA, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+    WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_NULL, WindowFromPoint,
 };
 use windows::core::BOOL;
 
@@ -18,6 +19,8 @@ use crate::{Stop, inside};
 /// One step of a move.
 /// How long `up` waits for a drag to end.
 const DRAG_WAIT: Duration = Duration::from_secs(10);
+/// How long a window has to say where on it the pointer is.
+const ANSWER: Duration = Duration::from_secs(10);
 const SETTLE: Duration = Duration::from_millis(20);
 const STEP: Duration = Duration::from_millis(10);
 
@@ -56,7 +59,13 @@ pub fn run(action: &Action) -> Result<(), Stop> {
                 return Err("there is no window under the pointer".into());
             };
             pointer.hold(LEFT);
-            Ok(post(window, WM_LBUTTONDOWN, &pointer)?)
+            let told = post(window, WM_LBUTTONDOWN, &pointer);
+            if told.is_err() {
+                // The window never heard of it, so no button is down.
+                pointer.hold(0);
+                pointer.end_turn();
+            }
+            told
         }
         Action::Up => {
             // Asked before the button goes up, as OLE may be quick to let go.
@@ -147,7 +156,7 @@ pub fn on_a_screen((x, y): (i32, i32)) -> Result<(), String> {
 }
 
 /// Moves in small steps, so that the app sees the pointer on its way, as it would with a hand on the mouse.
-pub fn glide(pointer: &Pointer, to: (i32, i32), time: Duration) -> Result<(), String> {
+pub fn glide(pointer: &Pointer, to: (i32, i32), time: Duration) -> Result<(), Stop> {
     let from = pointer.at();
     let steps = u32::try_from(time.as_millis() / STEP.as_millis())
         .unwrap_or(u32::MAX)
@@ -193,12 +202,53 @@ fn captured() -> Option<HWND> {
     (!found.is_invalid()).then_some(found)
 }
 
-pub fn post(window: HWND, message: u32, pointer: &Pointer) -> Result<(), String> {
+pub fn post(window: HWND, message: u32, pointer: &Pointer) -> Result<(), Stop> {
     let (x, y) = pointer.at();
-    let mut at = POINT { x, y };
-    let _ = unsafe { ScreenToClient(window, &mut at) };
-    let place = u32::from(at.x as u16) | u32::from(at.y as u16) << 16;
-    let held = WPARAM(pointer.held() as usize);
-    unsafe { PostMessageW(Some(window), message, held, LPARAM(place as isize)) }
-        .map_err(|error| format!("the window did not take the message: {}", error.message()))
+    // A window that has taken the mouse is not asked where the pointer is: all it gets is as for its client area.
+    let part = if captured().is_some() {
+        None
+    } else {
+        part_outside_client(window, (x, y))?
+    };
+    let (message, wparam, place) = match part {
+        // On a title bar, a border or a scroll bar, the message names the part, and the place is on the screen.
+        Some(part) => {
+            let message = match message {
+                WM_LBUTTONDOWN => WM_NCLBUTTONDOWN,
+                WM_LBUTTONUP => WM_NCLBUTTONUP,
+                _ => WM_NCMOUSEMOVE,
+            };
+            (message, part, packed(x, y))
+        }
+        None => {
+            let mut at = POINT { x, y };
+            let _ = unsafe { ScreenToClient(window, &mut at) };
+            (message, pointer.held() as usize, packed(at.x, at.y))
+        }
+    };
+    unsafe { PostMessageW(Some(window), message, WPARAM(wparam), place) }
+        .map_err(|error| format!("the window did not take the message: {}", error.message()))?;
+    Ok(())
+}
+
+/// Two places of 16 bits each, as a mouse message carries them.
+fn packed(x: i32, y: i32) -> LPARAM {
+    LPARAM((u32::from(x as u16) | u32::from(y as u16) << 16) as isize)
+}
+
+/// The part of the window outside its client area that the pointer is on, as the window says when asked. Without an
+/// answer there is no telling which message is due.
+fn part_outside_client(window: HWND, (x, y): (i32, i32)) -> Result<Option<usize>, Stop> {
+    let mut part = 0;
+    let (none, place) = (WPARAM(0), packed(x, y));
+    let answered = unsafe {
+        let into = Some(&raw mut part);
+        let time = ANSWER.as_millis() as u32;
+        SendMessageTimeoutW(window, WM_NCHITTEST, none, place, SMTO_ABORTIFHUNG, time, into)
+    };
+    if answered.0 == 0 && unsafe { IsWindow(Some(window)) }.as_bool() {
+        return Err(Stop::not_counted("the app does not answer"));
+    }
+    // "Nowhere", "see through me" and errors are zero or below.
+    Ok((part as isize > HTCLIENT as isize).then_some(part))
 }

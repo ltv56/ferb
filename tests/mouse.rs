@@ -15,13 +15,17 @@ fn tool() -> Command {
 
 /// What the window felt, one line for each command.
 fn drive(commands: &[&str]) -> Vec<String> {
+    drive_as("drive", commands)
+}
+
+fn drive_as(mode: &str, commands: &[&str]) -> Vec<String> {
     let pad = PathBuf::from(env!("CARGO_BIN_EXE_ferb"))
         .with_file_name("examples")
         .join("pad.exe");
     let output = tool()
         .args(["run", "--timeout", "20", "--"])
         .arg(pad)
-        .arg("drive")
+        .arg(mode)
         .args(commands)
         .output()
         .unwrap();
@@ -65,6 +69,46 @@ fn a_window_that_took_the_mouse_gets_it_outside_too() {
     let felt = drive(&["move 60 70 0", "down", "move 900 20 0", "up"]);
     assert!(felt[2].starts_with("move 850 -30"), "{}", felt[2]);
     assert_eq!(felt[3], "up 850 -30 | cursor true 900 20 held false keys 0");
+}
+
+#[test]
+fn a_title_bar_that_the_app_draws_is_told_of_the_mouse() {
+    // The pad is at 50 50: its button is at the right end of the bar, and 340 60 is on it.
+    let felt = drive_as(
+        "drive-titled",
+        &["move 340 60 0", "down", "up", "move 100 60 0", "move 100 150 0"],
+    );
+    // 20 is the close button and 2 the bar itself, as Windows numbers them.
+    assert_eq!(felt[0], "move 290 10 | on 20");
+    assert_eq!(felt[1], "down 290 10 | on 20");
+    assert_eq!(felt[2], "up 290 10 | on 20");
+    assert_eq!(felt[3], "move 50 10 | on 2");
+    // Below the bar it is the client area again.
+    assert!(
+        felt[4].starts_with("move 50 100 | cursor true 100 150"),
+        "{}",
+        felt[4]
+    );
+}
+
+#[test]
+fn a_window_that_does_not_answer_where_the_pointer_is_cannot_be_told() {
+    let pad = PathBuf::from(env!("CARGO_BIN_EXE_ferb"))
+        .with_file_name("examples")
+        .join("pad.exe");
+    let output = tool()
+        .args(["run", "--timeout", "40", "--"])
+        .arg(pad)
+        .args(["script", "may|mouse|move|60|70|0", "may|mouse|down", "held"])
+        .env("PAD_HANG", "1")
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&output.stderr);
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(told.contains("does not answer"), "{told}");
+    // Not counted, both times, and no button is down that the window never heard of.
+    let said: Vec<&str> = said.lines().collect();
+    assert_eq!(said, ["exit 77", "exit 77", "held 0"], "{told}");
 }
 
 #[test]

@@ -185,6 +185,8 @@ ferb mouse up
 
 `use_test_pointer` changes its own process and no other. Leave it out of the build you release. It rewrites six functions of user32: four for the mouse, and `RegisterHotKey` and `UnregisterHotKey`, because all desktops share one list of hotkeys and an app under test would take yours. It is told that it has them, and takes none. It also steps in where `ole32` reads its messages, to put the place of the pointer into them: that is where a drag looks. Exit code 0 of `ferb mouse` means that a window was sent the news, not that the app acted on it, so a test waits for what the app does.
 
+Over a title bar that the app draws itself, `ferb mouse` sends the title bar messages, as Windows does, so its buttons light up and click. The minimize, maximize and close buttons of the title bar of Windows do not react, as Windows follows those with the real mouse: `ferb key "My app" alt+f4` closes.
+
 Windows runs only one drag at a time, so only one run has a button down at any moment. `down` waits for its turn, 30 s at most (`ferb mouse down <ms>` changes that), and then exits with 77. Runs can go on side by side otherwise. While `down` waits, the app sees the pointer resting where it is, so what hovering does there may happen first: a test should look at what the app shows, not count on the time.
 
 After a drag, `up` comes back once the app under the pointer has taken what was dropped, or 77 if it has not after 10 s.
@@ -211,7 +213,7 @@ ferb check "My app" target\debug\app.exe .    # 77 unless that window is that pr
 
 ## What it cannot do yet
 
-- The mouse has its left button and its wheel only: no right button, no title bar, no cursor shape, no "the mouse left".
+- The mouse has its left button and its wheel only: no right button, no double click, no cursor shape, no "the mouse left".
 - An app that does not call `use_test_pointer` and registers a hotkey takes it from your desktop too, for as long as it runs.
 - A web page cannot be dragged in or out of (WebView2 and Edge): the browser starts the drag in a process of its own, which does not see the test's mouse, and ends it at once. A file dragged onto an app from Explorer is what `ferb drop` does. Explorer itself is never started by a test: it would open on your desktop.
 - A program that hands its work to a copy that is already running opens on your screen: `explorer.exe`, or a browser started without a profile of its own.
