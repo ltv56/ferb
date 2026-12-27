@@ -11,11 +11,14 @@ use std::io;
 /// nothing and returns false.
 ///
 /// Call it first in `main`, before other threads start, and only in a test build: it rewrites the start of
-/// `GetCursorPos`, `GetPhysicalCursorPos`, `GetAsyncKeyState`, `GetKeyState`, `RegisterHotKey` and
-/// `UnregisterHotKey` in this process, and it sends the calls that `ole32` makes to `PeekMessageW` through one of its
-/// own, which puts the place of the pointer into each message. No other process is touched. A process that the app
-/// starts has to call it as well. The keyboard is not imitated: `GetAsyncKeyState` and `GetKeyState` then say that every key but the left
-/// button is up.
+/// `GetCursorPos`, `GetPhysicalCursorPos`, `GetAsyncKeyState`, `GetKeyState`, `TrackMouseEvent`, `RegisterHotKey`
+/// and `UnregisterHotKey` in this process, and it sends the calls that `ole32` makes to `PeekMessageW` through one of
+/// its own, which puts the place of the pointer into each message. No other process is touched. A process that the
+/// app starts has to call it as well. `GetAsyncKeyState` and `GetKeyState` then read as down only the left button
+/// and the keys that the test holds, never a key of the user.
+///
+/// `TrackMouseEvent` is answered with yes and no more: with no cursor, Windows would say at once that the pointer
+/// has left. `ferb mouse` sends `WM_MOUSELEAVE` and `WM_NCMOUSELEAVE` instead. `WM_MOUSEHOVER` never comes.
 ///
 /// The app is told that it has the hotkeys it asks for, and takes none: all desktops share one list of them, so it
 /// would take them from the user.

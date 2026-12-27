@@ -18,7 +18,8 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, MOD_ALT, MOD_CONTROL, MOD_SHIFT, RegisterHotKey, ReleaseCapture,
-    SetCapture, UnregisterHotKey, VK_F24, VK_LBUTTON,
+    SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TRACKMOUSEEVENT_FLAGS, TrackMouseEvent,
+    UnregisterHotKey, VK_F24, VK_LBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
@@ -102,6 +103,9 @@ fn start(args: &[&str]) -> impl Iterator<Item = String> {
 }
 
 fn mouse(words: &[&str]) {
+    let words = words
+        .iter()
+        .map(|&word| if word == "away" { "move" } else { word });
     let status = Command::new(std::env::var("FERB").unwrap())
         .arg("mouse")
         .args(words)
@@ -124,6 +128,10 @@ fn drive(pad: &[&str], commands: &[String]) {
         }
         let words: Vec<&str> = command.split(' ').collect();
         mouse(&words);
+        // Off the pad, so it has nothing to say.
+        if words[0] == "away" {
+            continue;
+        }
         let felt = match words[..] {
             ["move", x, y, ..] => {
                 let [x, y] = [x, y].map(|side| side.parse::<i32>().unwrap());
@@ -228,14 +236,38 @@ extern "system" fn compare(window: HWND, message: u32, wparam: WPARAM, lparam: L
 const BAR: i32 = 30;
 const BUTTON: i32 = 40;
 
-thread_local!(static TITLED: Cell<bool> = const { Cell::new(false) });
+const WM_NCMOUSELEAVE: u32 = 0x02A2;
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
-/// What the title bar is told. The mouse says here which part it is on, and where that is on the screen.
+thread_local!(static TITLED: Cell<bool> = const { Cell::new(false) });
+// How often it was told that the pointer has left the bar, or the part below.
+thread_local!(static GONE: Cell<u32> = const { Cell::new(0) });
+
+/// As an app does that lights up what the pointer is on: it asks to be told when the pointer goes.
+fn watch(window: HWND, part: TRACKMOUSEEVENT_FLAGS) {
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE | part,
+        hwndTrack: window,
+        dwHoverTime: 0,
+    };
+    unsafe { TrackMouseEvent(&mut track) }.unwrap();
+}
+
+/// What a titled pad hears besides: of its bar, and of the pointer going. The mouse says on the bar which part it
+/// is on, and where that is on the screen.
 fn feel_bar(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let mut at = POINT {
         x: (lparam.0 as i16).into(),
         y: ((lparam.0 >> 16) as i16).into(),
     };
+    if message == WM_NCMOUSELEAVE || message == WM_MOUSELEAVE {
+        GONE.set(GONE.get() + 1);
+        return Some(LRESULT(0));
+    }
+    if message == WM_MOUSEMOVE {
+        watch(window, TRACKMOUSEEVENT_FLAGS(0));
+    }
     if !matches!(
         message,
         WM_NCHITTEST | WM_NCMOUSEMOVE | WM_NCLBUTTONDOWN | WM_NCLBUTTONUP
@@ -244,7 +276,10 @@ fn feel_bar(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Optio
     }
     let _ = unsafe { ScreenToClient(window, &mut at) };
     let name = match message {
-        WM_NCMOUSEMOVE => "move",
+        WM_NCMOUSEMOVE => {
+            watch(window, TME_NONCLIENT);
+            "move"
+        }
         WM_NCLBUTTONDOWN => "down",
         WM_NCLBUTTONUP => "up",
         _ => {
@@ -256,8 +291,8 @@ fn feel_bar(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Optio
             return Some(LRESULT(part as isize));
         }
     };
-    let (x, y, part) = (at.x, at.y, wparam.0);
-    println!("{name} {x} {y} | on {part}");
+    let (x, y, part, gone) = (at.x, at.y, wparam.0, GONE.get());
+    println!("{name} {x} {y} | on {part} | gone {gone}");
     Some(LRESULT(0))
 }
 

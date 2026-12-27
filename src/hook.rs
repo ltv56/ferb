@@ -1,5 +1,5 @@
-//! Makes this process read the pointer of its run where it asks Windows for the mouse, and keeps it from taking
-//! hotkeys, which all desktops share.
+//! Makes this process read the pointer of its run where it asks Windows for the mouse, keeps Windows from telling
+//! it that the pointer has left when it has not, and keeps it from taking hotkeys, which all desktops share.
 
 use std::ffi::c_void;
 use std::io;
@@ -35,6 +35,7 @@ pub fn install(pointer: Pointer) -> io::Result<()> {
     let key = key as *const c_void;
     let register = register_hotkey as *const c_void;
     let unregister = unregister_hotkey as *const c_void;
+    let track = track as *const c_void;
     // All are found before any is changed. The two for the cursor may be one and the same function.
     let found = [
         (find(s!("GetCursorPos"))?, cursor),
@@ -43,6 +44,7 @@ pub fn install(pointer: Pointer) -> io::Result<()> {
         (find(s!("GetKeyState"))?, key),
         (find(s!("RegisterHotKey"))?, register),
         (find(s!("UnregisterHotKey"))?, unregister),
+        (find(s!("TrackMouseEvent"))?, track),
     ];
     for (function, to) in found {
         unsafe { jump(function, to) }?;
@@ -153,6 +155,12 @@ extern "system" fn key(key: i32) -> i16 {
         }
     });
     if down { i16::MIN } else { 0 }
+}
+
+/// An app asks here to be told when the pointer leaves a window. The desktop of a run has no cursor, so Windows
+/// would answer at once, and what the app lights up under the pointer would go out. `ferb mouse` tells it instead.
+extern "system" fn track(_: *mut c_void) -> BOOL {
+    true.into()
 }
 
 /// Says yes and takes nothing. No key press reaches the desktop of a run, so it would never come anyway.

@@ -30,6 +30,8 @@ struct State {
     turn: AtomicU32,
     /// The keys that `ferb key` holds down, one bit for each of the 256 that Windows numbers.
     keys: [AtomicU32; 8],
+    /// The window last told of the pointer, in the low half. 1 in the high half: outside its client area. 0: none.
+    over: AtomicU64,
 }
 
 /// Where the pointer of a run is, and which of its buttons are down.
@@ -54,6 +56,7 @@ impl Pointer {
         pointer.hold(0);
         pointer.end_turn();
         (0..256).for_each(|key| pointer.press(key, false));
+        pointer.set_over(None);
         Ok(pointer)
     }
 
@@ -106,6 +109,19 @@ impl Pointer {
 
     pub fn pressed(&self, key: u16) -> bool {
         self.state().keys[usize::from(key / 32) % 8].load(SeqCst) & 1 << (key % 32) != 0
+    }
+
+    /// The window last told of the pointer, and whether outside its client area.
+    pub fn over(&self) -> Option<(u32, bool)> {
+        let over = self.state().over.load(SeqCst);
+        (over != 0).then_some((over as u32, over >> 32 != 0))
+    }
+
+    pub fn set_over(&self, over: Option<(u32, bool)>) {
+        let over = over.map_or(0, |(window, outside)| {
+            u64::from(window) | u64::from(outside) << 32
+        });
+        self.state().over.store(over, SeqCst);
     }
 
     /// See [`TURN`].

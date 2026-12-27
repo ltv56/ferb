@@ -79,16 +79,43 @@ fn a_title_bar_that_the_app_draws_is_told_of_the_mouse() {
         &["move 340 60 0", "down", "up", "move 100 60 0", "move 100 150 0"],
     );
     // 20 is the close button and 2 the bar itself, as Windows numbers them.
-    assert_eq!(felt[0], "move 290 10 | on 20");
-    assert_eq!(felt[1], "down 290 10 | on 20");
-    assert_eq!(felt[2], "up 290 10 | on 20");
-    assert_eq!(felt[3], "move 50 10 | on 2");
+    assert!(felt[0].starts_with("move 290 10 | on 20 |"), "{}", felt[0]);
+    assert!(felt[1].starts_with("down 290 10 | on 20 |"), "{}", felt[1]);
+    assert!(felt[2].starts_with("up 290 10 | on 20 |"), "{}", felt[2]);
+    assert!(felt[3].starts_with("move 50 10 | on 2 |"), "{}", felt[3]);
     // Below the bar it is the client area again.
     assert!(
         felt[4].starts_with("move 50 100 | cursor true 100 150"),
         "{}",
         felt[4]
     );
+}
+
+#[test]
+fn a_window_is_told_that_the_pointer_has_left_only_when_it_has() {
+    let felt = drive_as(
+        "drive-titled",
+        &[
+            "move 340 60 0",
+            "down",
+            "up",
+            "move 100 60 0",
+            "move 100 150 0",
+            "move 340 60 0",
+            "away 900 500 0",
+            "move 340 60 0",
+        ],
+    );
+    let gone = |line: &str| line.rsplit(' ').next().unwrap().to_owned();
+    // It stays on the bar: nothing has left, though the app asks at every move.
+    assert_eq!(
+        [&felt[0], &felt[1], &felt[2], &felt[3]].map(|line| gone(line)),
+        ["0"; 4]
+    );
+    // From the bar to the part below and back, both are left once.
+    assert_eq!(gone(&felt[5]), "2", "{}", felt[5]);
+    // And the whole window once.
+    assert_eq!(gone(&felt[6]), "3", "{}", felt[6]);
 }
 
 #[test]

@@ -54,7 +54,7 @@ It only knows what the app tells accessibility tools. Win32, Windows Forms and W
 
 ## Web apps (WebView2, Tauri)
 
-The commands above work on a page in WebView2 as they are: find, hover, click, typing, keys, the wheel and pictures. This was tried with a small app built on `wry` and `tao`, the libraries under Tauri. Give the test a data folder of its own, so that it does not read or write what the real app keeps, and does not share a browser process with a copy you have open:
+The commands above work on a page in WebView2 as they are: find, click, typing, keys, the wheel and pictures. Hover does not: the page gets the pointer and loses it at once (`mouseenter`, then `mouseleave`), so what opens or lights up under the pointer goes away again. This was tried with a small app built on `wry` and `tao`, the libraries under Tauri. Give the test a data folder of its own, so that it does not read or write what the real app keeps, and does not share a browser process with a copy you have open:
 
 ```powershell
 $env:WEBVIEW2_USER_DATA_FOLDER = "$env:TEMP\my-app-test"
@@ -183,7 +183,9 @@ ferb mouse move 600 120 300  # in 300 ms
 ferb mouse up
 ```
 
-`use_test_pointer` changes its own process and no other. Leave it out of the build you release. It rewrites six functions of user32: four for the mouse, and `RegisterHotKey` and `UnregisterHotKey`, because all desktops share one list of hotkeys and an app under test would take yours. It is told that it has them, and takes none. It also steps in where `ole32` reads its messages, to put the place of the pointer into them: that is where a drag looks. Exit code 0 of `ferb mouse` means that a window was sent the news, not that the app acted on it, so a test waits for what the app does.
+`use_test_pointer` changes its own process and no other. Leave it out of the build you release. It rewrites seven functions of user32: four for the mouse, `TrackMouseEvent`, and `RegisterHotKey` and `UnregisterHotKey`, because all desktops share one list of hotkeys and an app under test would take yours. It is told that it has them, and takes none. It also steps in where `ole32` reads its messages, to put the place of the pointer into them: that is where a drag looks. Exit code 0 of `ferb mouse` means that a window was sent the news, not that the app acted on it, so a test waits for what the app does.
+
+A highlight under the pointer stays only in an app that calls `use_test_pointer`. An app asks Windows to tell it when the pointer leaves (`TrackMouseEvent`), and on a desktop with no cursor Windows says so at once. With the call, `ferb mouse` tells it when the pointer really leaves.
 
 Over a title bar that the app draws itself, `ferb mouse` sends the title bar messages, as Windows does, so its buttons light up and click. The minimize, maximize and close buttons of the title bar of Windows do not react, as Windows follows those with the real mouse: `ferb key "My app" alt+f4` closes.
 
@@ -213,7 +215,7 @@ ferb check "My app" target\debug\app.exe .    # 77 unless that window is that pr
 
 ## What it cannot do yet
 
-- The mouse has its left button and its wheel only: no right button, no double click, no cursor shape, no "the mouse left".
+- The mouse has its left button and its wheel only: no right button, no double click, no cursor shape.
 - An app that does not call `use_test_pointer` and registers a hotkey takes it from your desktop too, for as long as it runs.
 - A web page cannot be dragged in or out of (WebView2 and Edge): the browser starts the drag in a process of its own, which does not see the test's mouse, and ends it at once. A file dragged onto an app from Explorer is what `ferb drop` does. Explorer itself is never started by a test: it would open on your desktop.
 - A program that hands its work to a copy that is already running opens on your screen: `explorer.exe`, or a browser started without a profile of its own.

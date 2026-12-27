@@ -101,7 +101,8 @@ const TOOLS: [Tool; 11] = [
     },
     Tool {
         name: "hover",
-        about: "Moves the pointer there.",
+        about: "Moves the pointer there. What an app lights up under the pointer stays only if the app is built with \
+                use_test_pointer(): in others, web pages among them, it goes out at once.",
         takes: &[X, Y],
     },
     Tool {

@@ -21,6 +21,8 @@ use crate::{Stop, inside};
 const DRAG_WAIT: Duration = Duration::from_secs(10);
 /// How long a window has to say where on it the pointer is.
 const ANSWER: Duration = Duration::from_secs(10);
+const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_NCMOUSELEAVE: u32 = 0x02A2;
 const SETTLE: Duration = Duration::from_millis(20);
 const STEP: Duration = Duration::from_millis(10);
 
@@ -167,8 +169,9 @@ pub fn glide(pointer: &Pointer, to: (i32, i32), time: Duration) -> Result<(), St
         let part =
             |from: i32, to: i32| from + (i64::from(to - from) * i64::from(step) / i64::from(steps)) as i32;
         pointer.put((part(from.0, to.0), part(from.1, to.1)));
-        if let Some(window) = target(pointer.at()) {
-            post(window, WM_MOUSEMOVE, pointer)?;
+        match target(pointer.at()) {
+            Some(window) => post(window, WM_MOUSEMOVE, pointer)?,
+            None => leave_for(pointer, None),
         }
     }
     Ok(())
@@ -205,11 +208,15 @@ fn captured() -> Option<HWND> {
 pub fn post(window: HWND, message: u32, pointer: &Pointer) -> Result<(), Stop> {
     let (x, y) = pointer.at();
     // A window that has taken the mouse is not asked where the pointer is: all it gets is as for its client area.
-    let part = if captured().is_some() {
+    let taken = captured().is_some();
+    let part = if taken {
         None
     } else {
         part_outside_client(window, (x, y))?
     };
+    if !taken {
+        leave_for(pointer, Some((window, part.is_some())));
+    }
     let (message, wparam, place) = match part {
         // On a title bar, a border or a scroll bar, the message names the part, and the place is on the screen.
         Some(part) => {
@@ -234,6 +241,24 @@ pub fn post(window: HWND, message: u32, pointer: &Pointer) -> Result<(), Stop> {
 /// Two places of 16 bits each, as a mouse message carries them.
 fn packed(x: i32, y: i32) -> LPARAM {
     LPARAM((u32::from(x as u16) | u32::from(y as u16) << 16) as isize)
+}
+
+/// Tells the window that the pointer was on before that it has left, as Windows does for a window that asks. Here
+/// Windows cannot: with no cursor on the desktop of a run, it would say so at once.
+fn leave_for(pointer: &Pointer, now: Option<(HWND, bool)>) {
+    // Windows uses 32 bits of a window handle.
+    let now = now.map(|(window, outside)| (window.0 as usize as u32, outside));
+    let before = pointer.over();
+    if before == now {
+        return;
+    }
+    if let Some((window, outside)) = before {
+        let window = HWND(window as i32 as isize as *mut _);
+        let message = if outside { WM_NCMOUSELEAVE } else { WM_MOUSELEAVE };
+        // The window may be gone.
+        let _ = unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) };
+    }
+    pointer.set_over(now);
 }
 
 /// The part of the window outside its client area that the pointer is on, as the window says when asked. Without an
