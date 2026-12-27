@@ -14,9 +14,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VkKeyScanW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GA_ROOTOWNER, GUITHREADINFO, GetAncestor, GetGUIThreadInfo, GetWindowThreadProcessId, MSG, PM_NOREMOVE,
-    PeekMessageW, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_CHAR, WM_KEYDOWN, WM_KEYUP,
-    WM_NULL, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    GA_ROOTOWNER, GUITHREADINFO, GetAncestor, GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow, MSG,
+    PM_NOREMOVE, PeekMessageW, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_CHAR, WM_KEYDOWN,
+    WM_KEYUP, WM_NULL, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 use crate::{Stop, inside};
@@ -263,7 +263,8 @@ pub fn press(window: &str, combo: &Combo) -> Result<(), Stop> {
             )
         };
         sleep(SETTLE);
-        if answered.0 == 0 {
+        // A key may close the window. Then it was taken, and there is nobody left to answer.
+        if answered.0 == 0 && unsafe { IsWindow(Some(target)) }.as_bool() {
             return Err(Stop::not_counted("the app does not answer"));
         }
         Ok(())

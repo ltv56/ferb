@@ -6,7 +6,9 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_SHIFT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     ACCEL, CreateAcceleratorTableW, CreateWindowExW, DefWindowProcW, DispatchMessageW, ES_AUTOVSCROLL,
     ES_MULTILINE, FCONTROL, FVIRTKEY, FindWindowW, GetDlgItem, GetMessageW, GetWindowTextW, HMENU,
@@ -43,7 +45,12 @@ fn script(mode: &str, commands: &[String]) {
     }
     // Posted after all that the commands posted, so it is answered after them.
     sleep(Duration::from_millis(300));
-    let window = unsafe { FindWindowW(w!("ferb-keys"), None) }.unwrap();
+    let Ok(window) = (unsafe { FindWindowW(w!("ferb-keys"), None) }) else {
+        println!("closed");
+        app.kill().unwrap();
+        app.wait().unwrap();
+        return;
+    };
     unsafe { PostMessageW(Some(window), WM_APP, WPARAM(0), LPARAM(0)) }.unwrap();
     for line in said {
         println!("{line}");
@@ -223,6 +230,10 @@ fn main() {
                     "{name} {} ctrl {} shift {} alt {}",
                     message.wParam.0, held[0], held[1], held[2]
                 );
+            }
+            // As an app that quits on Esc: gone by the time the tool looks again.
+            if message.message == WM_KEYDOWN && message.wParam.0 == usize::from(VK_ESCAPE.0) {
+                std::process::exit(0);
             }
             if TranslateAcceleratorW(window, shortcuts, &message) != 0 {
                 continue;

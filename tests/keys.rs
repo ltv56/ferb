@@ -47,6 +47,12 @@ fn text_is_typed_as_it_is() {
 }
 
 #[test]
+fn a_key_that_closes_the_window_was_still_sent() {
+    let said = keys("script", &["key|ferb-keys|esc"]);
+    assert_eq!(said.lines().last().unwrap(), "closed", "{said}");
+}
+
+#[test]
 fn keys_edit_the_text() {
     let commands = [
         "type|ferb-keys|abc",
