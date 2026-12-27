@@ -62,7 +62,8 @@ fn what_does_not_happen_in_time_fails_and_says_what_it_saw() {
         ("wait|pixel|ferb-pad|900|10|008000|200", "is not in the window"),
         ("wait|window|no-such-window|200", "no window"),
     ] {
-        let output = on_the_pad(&[wait]);
+        // Painted first: on a slow PC the first paint itself is a change.
+        let output = on_the_pad(&["wait|pixel|ferb-pad|10|10|008000", wait]);
         assert_eq!(output.status.code(), Some(1), "{wait}: {}", told(&output));
         assert!(told(&output).contains(seen), "{wait}: {}", told(&output));
     }
