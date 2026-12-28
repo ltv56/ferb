@@ -302,7 +302,13 @@ fn wait_for_windows(client: &mut Client, wanted: &[&str]) {
 fn an_agent_can_hover_and_drag() {
     let file = std::env::temp_dir().join(format!("ferb-mcp-test-{}.txt", std::process::id()));
     std::fs::write(&file, "dragged").unwrap();
-    let file_name = file.to_string_lossy().into_owned();
+    // TEMP may hold short names, as `RUNNER~1`, and an app is told the long ones.
+    let file_name = file
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_owned();
     let mut client = Client::new();
     let (pad, log) = client.start("pad");
     wait_for_windows(&mut client, &[" ferb-pad "]);

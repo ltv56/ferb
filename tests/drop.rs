@@ -21,7 +21,13 @@ fn text(bytes: &[u8]) -> String {
 fn file(name: &str) -> String {
     let path = std::env::temp_dir().join(format!("ferb-drop-{}-{name}.txt", std::process::id()));
     std::fs::write(&path, name).unwrap();
-    path.to_str().unwrap().to_owned()
+    long(&path)
+}
+
+/// TEMP may hold short names, as `RUNNER~1`, and an app is told the long ones.
+fn long(path: &std::path::Path) -> String {
+    let path = path.canonicalize().unwrap();
+    path.to_str().unwrap().trim_start_matches(r"\\?\").to_owned()
 }
 
 #[test]
