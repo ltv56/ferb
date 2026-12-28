@@ -52,11 +52,27 @@ pub fn install(pointer: Pointer) -> io::Result<()> {
     let real = find(s!("PeekMessageW"))?;
     // SAFETY: that is the type of PeekMessageW.
     let _ = PEEK.set(unsafe { std::mem::transmute::<*mut u8, Peek>(real) });
-    reroute(
-        unsafe { LoadLibraryW(w!("ole32.dll")) }?,
-        real as usize,
-        peek as *const () as usize,
-    )
+    let ole = unsafe { LoadLibraryW(w!("ole32.dll")) }?;
+    // Before a drag asks which window is under the pointer, OLE asks the input sinks of the screen, and takes their
+    // answer. A hidden desktop has none, so on most builds of Windows the drag was over nothing. user32 gives that
+    // function a number and no name. A Windows whose OLE does not ask goes to the window at once.
+    if let Ok(sinks) = find(PCSTR(SINK_AT_POINT as *const u8)) {
+        reroute(ole, sinks as usize, no_sink as *const () as usize)?;
+    }
+    if !reroute(ole, real as usize, peek as *const () as usize)? {
+        return Err(io::Error::other(
+            "cannot find how OLE reads its messages on this Windows",
+        ));
+    }
+    Ok(())
+}
+
+/// The number of `CompositionInputSinkLuidFromPoint` in user32.
+const SINK_AT_POINT: usize = 2550;
+
+/// No sink at the point.
+extern "system" fn no_sink(_: u32, _: *const POINT, _: *mut c_void, _: *mut HWND, _: *mut c_void) -> BOOL {
+    false.into()
 }
 
 type Peek = unsafe extern "system" fn(*mut MSG, HWND, u32, u32, u32) -> BOOL;
@@ -78,7 +94,8 @@ unsafe extern "system" fn peek(message: *mut MSG, window: HWND, from: u32, to: u
 }
 
 /// Makes every place in `module` that holds the address `from` hold `to`: its way to a function of another module.
-fn reroute(module: HMODULE, from: usize, to: usize) -> io::Result<()> {
+/// Says whether there was one.
+fn reroute(module: HMODULE, from: usize, to: usize) -> io::Result<bool> {
     let base = module.0 as usize;
     // The headers of the module say how large it is in memory.
     let read = |at: usize| unsafe { ((base + at) as *const u32).read_unaligned() } as usize;
@@ -110,12 +127,7 @@ fn reroute(module: HMODULE, from: usize, to: usize) -> io::Result<()> {
             }
         }
     }
-    if !found {
-        return Err(io::Error::other(
-            "cannot find how OLE reads its messages on this Windows",
-        ));
-    }
-    Ok(())
+    Ok(found)
 }
 
 /// Sends every call of `function` on to `to`, with `mov rax, to` and `jmp rax`. These twelve bytes fit into each of
