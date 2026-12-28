@@ -3,6 +3,8 @@ use std::net::TcpListener;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 fn who(things: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ferb"));
@@ -80,7 +82,12 @@ fn a_program_that_runs_holds_its_exe() {
     app.kill().unwrap();
     app.wait().unwrap();
     assert!(names(&output, app.id(), "held-app.exe"), "{output:?}");
-    std::fs::remove_dir_all(folder).unwrap();
+    // Windows may hold the exe for a moment after its process has ended.
+    let by = Instant::now() + Duration::from_secs(10);
+    while let Err(error) = std::fs::remove_dir_all(&folder) {
+        assert!(Instant::now() < by, "{error}");
+        sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
