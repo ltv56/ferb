@@ -28,6 +28,25 @@ jobs:
       # All test files run, also after one failed.
       - run: cargo test --locked --no-fail-fast -- --show-output
 
+  # A drag depends on parts of Windows that differ from build to build, so the tests run on other ones too.
+  other-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # ferb is x86-64 only. The ARM runner builds for that and runs it emulated.
+      CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --no-fail-fast -- --show-output
+
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
